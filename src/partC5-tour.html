@@ -1,0 +1,828 @@
+<script id="v3c-tour">
+/* === OPTION C — PART C5: INTERACTIVE FEATURE TOUR (SCROLL-LOCKED, LIVE ONLY WHERE TRYABLE) ===
+ * Self-contained offline IIFE. Zero external dependencies, zero ES modules.
+ * Scoped strictly to .v3c-tour-* classes and #v3c-tour-* IDs.
+ * Key behaviors:
+ *   - Strict scroll lock during the tour (blocks mouse wheel, trackpad, touch drag, and
+ *     scroll keys on both Windows & Android; scrolls deterministically only between steps).
+ *   - Touching dimmed areas NEVER vanishes the tour; only Skip, Done, or Esc closes it.
+ *   - Steps 1 & 2 are genuinely interactive (live cutout + "Try it now" badge): tap letters
+ *     for offline audio, tap ☆ to bookmark, and flip/swipe/double-tap flashcards live.
+ *   - Steps 3–6 are view-only (no "Try it now" badge, cutout shielded) so tapping chapter
+ *     icons or Studio tabs never opens modals or breaks the tour layout.
+ * Public API: window.VarnamalaV2.C.Tour = { start(stepIndex?), stop(markSeen?), reset(), isActive() }
+ * === END HEADER === */
+(function (window, document) {
+  'use strict';
+
+  var V2 = (window.VarnamalaV2 = window.VarnamalaV2 || {});
+  var C = (V2.C = V2.C || {});
+  if (C.__tourLoaded) return;
+  C.__tourLoaded = true;
+
+  var STORAGE_KEY = 'varnamala_v3c_tour_seen';
+  var STYLE_ID = 'v3c-tour-styles';
+  var memorySeen = false;
+
+  var COPY = {
+    en: {
+      btnTitle: 'Quick Feature Tour',
+      btnAria: 'Start quick feature tour',
+      skip: 'Skip tour',
+      back: 'Back',
+      next: 'Next →',
+      done: 'Done ✓',
+      tryNow: 'Try it now',
+      stepOf: '{n} / {total}',
+      steps: [
+        {
+          selector: '#vowels .table-wrap, #vowels',
+          interactive: true,
+          title: 'Tap Letters for Audio & ☆ to Save',
+          body: 'Tap any target-script letter right here to hear built-in offline pronunciation — the tour stays open while you test it. Tap ☆ on any letter, sentence, grammar card, or flashcard to save it to your Wordbook without playing audio.'
+        },
+        {
+          selector: '#practice .flash-area, #practice .practice-panel',
+          interactive: true,
+          flashcardStep: true,
+          title: 'Flashcard Hidden Gestures',
+          body: 'Test inside the lit green box: tap the card to flip it, swipe left or right to switch cards, or double-tap the green background outside the card to jump straight to the next card. On PC, ← / → and Space also work.'
+        },
+        {
+          selector: '#v2-chapters .v2c-grid, #v2-chapters',
+          interactive: false,
+          title: '20 Icon Chapters & Ctrl+K Shortcut',
+          body: 'After the tour, tap any icon here to open a full 5-part guided lesson (Learn, Compare, Examples, Practice, Mini-Quiz) adapted to your direction, earning a ✓ when done. On PC, press Ctrl+K anytime to jump directly to any chapter, word, or note.'
+        },
+        {
+          selector: '#v3c-tab-tracing, #v2b-studio-section .v2b-studio-tabs',
+          interactive: false,
+          title: 'Handwriting Tracing & Memory Mode',
+          body: 'Tracing lets you draw 52 Hindi and 52 Bangla characters stroke-by-stroke with live shape scoring. Use "Hide guide" to practise from memory. On phones, swipe the outer side margins around the canvas to scroll without drawing.'
+        },
+        {
+          selector: '#v3c-tab-wordbook, #v2b-studio-section .v2b-studio-tabs',
+          interactive: false,
+          title: 'Wordbook Notes, Tags & Flash Drills',
+          body: 'Every ☆ item you star collects inside Wordbook. Add custom tags, write auto-saving personal notes, filter by "Weak in SRS Only", launch an instant Flash Drill, or send filtered items straight to Spaced Revision.'
+        },
+        {
+          selector: '#v3c-tab-audio, #v2b-tab-dashboard',
+          interactive: false,
+          title: 'Slow Shadowing & Cross-Device Backup',
+          body: 'Audio Studio includes 48 offline survival phrases with 🐢 Slow playback, an ears-only Shadowing Trainer, and minimal-pair drills. Progress stays private in this browser — use Dashboard → Export / Import JSON to sync between PC and Android.'
+        }
+      ]
+    },
+    hi: {
+      btnTitle: 'फ़ीचर गाइड (टूर)',
+      btnAria: 'क्विक फ़ीचर टूर शुरू करें',
+      skip: 'छोड़ें (Skip)',
+      back: 'पिछला',
+      next: 'अगला →',
+      done: 'समाप्त ✓',
+      tryNow: 'अभी आज़माएँ',
+      stepOf: '{n} / {total}',
+      steps: [
+        {
+          selector: '#vowels .table-wrap, #vowels',
+          interactive: true,
+          title: 'अक्षर पर टैप कर सुनें और ☆ से सहेजें',
+          body: 'सीखने वाली भाषा के किसी भी अक्षर पर अभी टैप करके ऑफ़लाइन उच्चारण सुनें — टूर खुला रहेगा। किसी भी अक्षर, वाक्य, व्याकरण कार्ड या फ्लैशकार्ड को ☆ दबाकर बिना आवाज़ चलाए शब्द-पुस्तिका में सहेजें।'
+        },
+        {
+          selector: '#practice .flash-area, #practice .practice-panel',
+          interactive: true,
+          flashcardStep: true,
+          title: 'फ्लैशकार्ड के छिपे हुए जेस्चर',
+          body: 'हरे बॉक्स में अभी आज़माएँ: कार्ड पलटने के लिए उस पर टैप करें, कार्ड बदलने के लिए बाएँ या दाएँ स्वाइप करें, या कार्ड के बाहर हरे हिस्से पर डबल-टैप करके तुरंत अगला कार्ड लाएँ। PC पर ← / → और Space भी काम करते हैं।'
+        },
+        {
+          selector: '#v2-chapters .v2c-grid, #v2-chapters',
+          interactive: false,
+          title: '20 अध्याय आइकन और Ctrl+K शॉर्टकट',
+          body: 'टूर के बाद किसी भी आइकन पर टैप करके 5-भाग वाला पाठ (सीखें, तुलना, उदाहरण, अभ्यास, मिनी-क्विज़) खोलें; पूरा होने पर ✓ बैज मिलता है। PC पर कभी भी Ctrl+K दबाकर किसी भी अध्याय, शब्द या नोट पर सीधे पहुँचें।'
+        },
+        {
+          selector: '#v3c-tab-tracing, #v2b-studio-section .v2b-studio-tabs',
+          interactive: false,
+          title: 'हस्तलेखन अभ्यास और मेमोरी मोड',
+          body: 'लेखन अभ्यास में 52 हिंदी और 52 बांग्ला अक्षर रेखा-दर-रेखा अभ्यास करें और आकार स्कोर देखें। याद से लिखने के लिए "मार्ग छिपाएँ" चुनें। फ़ोन पर बिना लिखे स्क्रॉल करने के लिए बॉक्स के बाहरी किनारों से स्वाइप करें।'
+        },
+        {
+          selector: '#v3c-tab-wordbook, #v2b-studio-section .v2b-studio-tabs',
+          interactive: false,
+          title: 'शब्द-पुस्तिका: नोट्स, टैग और फ्लैश ड्रिल',
+          body: 'आपके सभी ☆ बुकमार्क शब्द-पुस्तिका में जमा होते हैं। कस्टम टैग जोड़ें, अपने नोट्स लिखें (टाइप करते ही सहेजे जाते हैं), केवल कमज़ोर SRS आइटम छांटें या तुरंत फ्लैश ड्रिल शुरू करें।'
+        },
+        {
+          selector: '#v3c-tab-audio, #v2b-tab-dashboard',
+          interactive: false,
+          title: 'धीमी आवाज़, शैडोइंग और डिवाइस बैकअप',
+          body: 'ऑडियो स्टूडियो में 48 ऑफ़लाइन ज़रूरी वाक्यों के लिए 🐢 धीमा मोड, बिना पाठ देखे बोलने का शैडोइंग ट्रेनर और ध्वनि-तुलना है। PC और Android के बीच प्रगति ले जाने के लिए डैशबोर्ड से JSON बैकअप एक्सपोर्ट/इम्पोर्ट करें।'
+        }
+      ]
+    },
+    bn: {
+      btnTitle: 'ফিচার গাইড (ট্যুর)',
+      btnAria: 'কুইক ফিচার ট্যুর শুরু করুন',
+      skip: 'এড়িয়ে যান (Skip)',
+      back: 'আগের',
+      next: 'পরের →',
+      done: 'সম্পন্ন ✓',
+      tryNow: 'এখনই চেষ্টা করুন',
+      stepOf: '{n} / {total}',
+      steps: [
+        {
+          selector: '#vowels .table-wrap, #vowels',
+          interactive: true,
+          title: 'অক্ষরে ট্যাপ করে শুনুন ও ☆ দিয়ে সংরক্ষণ করুন',
+          body: 'শেখার ভাষার যেকোনো অক্ষরে এখনই ট্যাপ করে অফলাইন উচ্চারণ শুনুন — ট্যুর খোলা থাকবে। যেকোনো অক্ষর, বাক্য, ব্যাকরণ কার্ড বা ফ্ল্যাশকার্ডে ☆ চেপে শব্দ না চালিয়েই ওয়ার্ডবুকে সংরক্ষণ করুন।'
+        },
+        {
+          selector: '#practice .flash-area, #practice .practice-panel',
+          interactive: true,
+          flashcardStep: true,
+          title: 'ফ্ল্যাশকার্ডের লুকানো জেসচার',
+          body: 'সবুজ বক্সে এখনই চেষ্টা করুন: কার্ড উল্টাতে কার্ডে ট্যাপ করুন, কার্ড বদলাতে বামে বা ডানে সোয়াইপ করুন, অথবা কার্ডের বাইরে সবুজ অংশে ডাবল-ট্যাপ করে সরাসরি পরের কার্ডে যান। PC-তে ← / → ও Space কাজ করে।'
+        },
+        {
+          selector: '#v2-chapters .v2c-grid, #v2-chapters',
+          interactive: false,
+          title: '২০টি অধ্যায় আইকন ও Ctrl+K শর্টকাট',
+          body: 'ট্যুর শেষে যেকোনো আইকনে ট্যাপ করে ৫-অংশের পাঠ (শেখা, তুলনা, উদাহরণ, অনুশীলন, মিনি-কুইজ) খুলুন; সম্পূর্ণ হলে ✓ চিহ্ন যুক্ত হয়। PC-তে যেকোনো সময় Ctrl+K চেপে যেকোনো অধ্যায়, শব্দ বা নোটে সরাসরি যান।'
+        },
+        {
+          selector: '#v3c-tab-tracing, #v2b-studio-section .v2b-studio-tabs',
+          interactive: false,
+          title: 'হাতের লেখা অনুশীলন ও মেমরি মোড',
+          body: 'হাতের লেখা ট্যাবে ৫২টি হিন্দি ও ৫২টি বাংলা বর্ণ ধাপে ধাপে অনুশীলন করুন এবং আকৃতির স্কোর দেখুন। স্মৃতি থেকে লিখতে "নির্দেশিকা লুকান" চাপুন। ফোনে আঁকা ছাড়াই স্ক্রল করতে বক্সের বাইরের ধার থেকে সোয়াইপ করুন।'
+        },
+        {
+          selector: '#v3c-tab-wordbook, #v2b-studio-section .v2b-studio-tabs',
+          interactive: false,
+          title: 'ওয়ার্ডবুক নোট, ট্যাগ ও ফ্ল্যাশ ড্রিল',
+          body: 'আপনার সব ☆ বুকমার্ক ওয়ার্ডবুকে জমা হয়। কাস্টম ট্যাগ যোগ করুন, ব্যক্তিগত নোট লিখুন (টাইপ করলেই স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়), শুধু দুর্বল SRS আইটেম বাছুন বা তাৎক্ষণিক ফ্ল্যাশ ড্রিল শুরু করুন।'
+        },
+        {
+          selector: '#v3c-tab-audio, #v2b-tab-dashboard',
+          interactive: false,
+          title: 'ধীর গতির অডিও, শ্যাডোয়িং ও ব্যাকআপ',
+          body: 'অডিও স্টুডিওতে ৪৮টি অফলাইন জরুরি বাক্যের জন্য 🐢 ধীর গতি, লেখা লুকিয়ে বলার শ্যাডোয়িং ট্রেনার ও ধ্বনি-তুলনা আছে। PC ও Android-এর মধ্যে অগ্রগতি নিতে ড্যাশবোর্ড থেকে JSON ব্যাকআপ এক্সপোর্ট ও ইমপোর্ট করুন।'
+        }
+      ]
+    }
+  };
+
+  var active = false;
+  var currentStep = 0;
+  var overlay = null;
+  var blockers = [];
+  var holeEl = null;
+  var cardEl = null;
+  var lastFocused = null;
+  var resizeTimer = 0;
+  var scrollLocked = false;
+  var savedBodyPaddingRight = '';
+  var activeTouchTarget = null;
+  var touchStartX = 0;
+  var touchStartY = 0;
+
+  function getUiLang() {
+    try {
+      if (V2.bridge && typeof V2.bridge.getUiLang === 'function') {
+        var l = V2.bridge.getUiLang();
+        if (COPY[l]) return l;
+      }
+    } catch (_) {}
+    var sel = document.getElementById('languageSelect');
+    return (sel && COPY[sel.value]) ? sel.value : 'en';
+  }
+
+  function getCopy() {
+    return COPY[getUiLang()] || COPY.en;
+  }
+
+  function hasSeenTour() {
+    if (memorySeen) return true;
+    try {
+      if (typeof window.localStorage !== 'undefined') {
+        return window.localStorage.getItem(STORAGE_KEY) === '1';
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function markTourSeen() {
+    memorySeen = true;
+    try {
+      if (typeof window.localStorage !== 'undefined') {
+        window.localStorage.setItem(STORAGE_KEY, '1');
+      }
+    } catch (_) {}
+  }
+
+  function resetTourSeen() {
+    memorySeen = false;
+    try {
+      if (typeof window.localStorage !== 'undefined') {
+        window.localStorage.removeItem(STORAGE_KEY);
+      }
+    } catch (_) {}
+  }
+
+  function closeConflictingModals() {
+    try {
+      if (C.SearchModal && typeof C.SearchModal.close === 'function') C.SearchModal.close();
+    } catch (_) {}
+    try {
+      if (V2.ChaptersUI && typeof V2.ChaptersUI.closeChapter === 'function') {
+        V2.ChaptersUI.closeChapter(true);
+      }
+    } catch (_) {}
+    try {
+      if (document.body.classList.contains('v2-scroll-locked') && V2.ui && typeof V2.ui.unlockScroll === 'function') {
+        V2.ui.unlockScroll(true);
+      }
+    } catch (_) {}
+  }
+
+  function suppressFlashcardMiniTutorial() {
+    try {
+      if (V2.storage && typeof V2.storage.markTutorialSeen === 'function') {
+        V2.storage.markTutorialSeen();
+      }
+    } catch (_) {}
+    try {
+      if (typeof window.localStorage !== 'undefined') {
+        window.localStorage.setItem('varnamalaV2.flashcards.tutorialSeen', '1');
+      }
+    } catch (_) {}
+    var fcTutBtn = document.querySelector('#v2-fc-tutorial .v2-fc-tut-btn');
+    if (fcTutBtn) {
+      try { fcTutBtn.click(); } catch (_) {}
+    }
+  }
+
+  function clearTouchTargetClass() {
+    if (activeTouchTarget) {
+      activeTouchTarget.classList.remove('v3c-tour-touch-lock');
+      activeTouchTarget = null;
+    }
+  }
+
+  function setScrollLocked(locked) {
+    if (locked === scrollLocked) return;
+    scrollLocked = locked;
+    var root = document.documentElement;
+    var body = document.body;
+    if (!root || !body) return;
+
+    if (locked) {
+      var sbw = Math.max(0, window.innerWidth - root.clientWidth);
+      savedBodyPaddingRight = body.style.paddingRight || '';
+      if (sbw > 0) body.style.paddingRight = sbw + 'px';
+      root.classList.add('v3c-tour-locked');
+      body.classList.add('v3c-tour-locked');
+    } else {
+      root.classList.remove('v3c-tour-locked');
+      body.classList.remove('v3c-tour-locked');
+      body.style.paddingRight = savedBodyPaddingRight;
+    }
+  }
+
+  function onWheel(e) {
+    if (!active || !scrollLocked) return;
+    if (cardEl && cardEl.contains(e.target) && cardEl.scrollHeight > cardEl.clientHeight) {
+      return;
+    }
+    e.preventDefault();
+  }
+
+  function onTouchStart(e) {
+    if (!active || !e.touches || !e.touches.length) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  }
+
+  function onTouchMove(e) {
+    if (!active || !scrollLocked) return;
+    if (cardEl && cardEl.contains(e.target) && cardEl.scrollHeight > cardEl.clientHeight) {
+      return;
+    }
+    // Flashcard zone uses touch-action: none so swipe/tap/double-tap stay native with zero page scroll
+    if (e.target && e.target.closest && e.target.closest('.v3c-tour-touch-lock')) {
+      return;
+    }
+    // Inside Step 1 vowel table, ignore tiny tap jitter & allow horizontal table pan, but block vertical page scroll
+    var wrap = e.target && e.target.closest ? e.target.closest('#vowels .table-wrap') : null;
+    if (wrap && e.touches && e.touches.length === 1) {
+      var dx = Math.abs(e.touches[0].clientX - touchStartX);
+      var dy = Math.abs(e.touches[0].clientY - touchStartY);
+      if (dy <= 6 || dx > dy + 4) return;
+    }
+    e.preventDefault();
+  }
+
+  function injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    var style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = [
+      'html.v3c-tour-locked,body.v3c-tour-locked{overflow:hidden !important;overscroll-behavior:none !important;}',
+      '.v3c-tour-touch-lock{touch-action:none !important;}',
+      '.v3c-tour-btn{display:inline-flex;align-items:center;justify-content:center;min-width:38px;min-height:38px;padding:6px 10px;border:1px solid var(--v2-border-strong,#cbd7cd);border-radius:999px;background:var(--v2-surface,#fffdf8);color:var(--v2-accent,#103f37);font-size:14px;font-weight:900;line-height:1;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background-color 160ms ease,border-color 160ms ease,transform 160ms ease;}',
+      '.v3c-tour-btn:hover{background:var(--v2-surface-2,#f4f6f1);border-color:var(--v2-accent,#103f37);transform:translateY(-1px);}',
+      '.v3c-tour-btn:focus-visible,.v3c-tour-card :focus-visible{outline:3px solid var(--v2-focus,#145c4b);outline-offset:2px;}',
+      '.v3c-tour-overlay{position:fixed;inset:0;z-index:150000;width:100%;height:100vh;height:100dvh;pointer-events:none;box-sizing:border-box;font-family:inherit;}',
+      '.v3c-tour-overlay *,.v3c-tour-overlay *::before,.v3c-tour-overlay *::after{box-sizing:border-box;}',
+      '.v3c-tour-overlay[hidden]{display:none !important;}',
+      '.v3c-tour-blocker{position:fixed;pointer-events:auto;background:transparent;touch-action:none;z-index:150000;}',
+      '.v3c-tour-hole{position:fixed;z-index:150001;border-radius:16px;box-shadow:0 0 0 9999px rgba(13,31,26,0.70),0 0 0 3px var(--v2-accent-gold,#f4bf62),0 0 22px 4px rgba(244,191,98,0.34);pointer-events:none;transition:top 180ms ease,left 180ms ease,width 180ms ease,height 180ms ease;}',
+      '.v3c-tour-hole.v3c-tour-hole-locked{pointer-events:auto;touch-action:none;cursor:default;}',
+      '.v3c-tour-card{position:fixed;z-index:150002;pointer-events:auto;width:min(390px,calc(100vw - 24px));max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;padding:18px 18px 16px;border-radius:20px;border:1.5px solid var(--v2-amber-border,#b87b16);background:var(--v2-surface,#fffdf8);color:var(--v2-ink,#1b2d26);box-shadow:0 22px 54px rgba(10,28,22,0.34);}',
+      '.v3c-tour-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;}',
+      '.v3c-tour-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}',
+      '.v3c-tour-pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;background:var(--v2-amber-bg,#fdf3da);border:1px solid var(--v2-amber-border,#b87b16);color:var(--v2-amber-ink,#573604);font-size:11px;font-weight:850;}',
+      '.v3c-tour-try{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:var(--v2-green-bg,#e7f4ea);border:1px solid var(--v2-green-border,#3d8453);color:var(--v2-green-ink,#144424);font-size:11px;font-weight:850;}',
+      '.v3c-tour-skip{border:0;background:transparent;color:var(--v2-ink-muted,#4b5c54);font-size:calc(12px * var(--text-scale,1));font-weight:800;cursor:pointer;padding:6px 8px;border-radius:999px;min-height:34px;}',
+      '.v3c-tour-skip:hover{background:var(--v2-surface-2,#f4f6f1);color:var(--v2-ink,#1b2d26);}',
+      '.v3c-tour-title{margin:0 0 6px;font-size:calc(16px * var(--text-scale,1));font-weight:850;line-height:1.3;color:var(--v2-accent,#103f37);}',
+      '.v3c-tour-body{margin:0 0 14px;font-size:calc(13px * var(--text-scale,1));line-height:1.52;color:var(--v2-ink-muted,#4b5c54);}',
+      '.v3c-tour-dots{display:flex;align-items:center;gap:5px;margin-bottom:14px;}',
+      '.v3c-tour-dot{width:7px;height:7px;border-radius:999px;background:var(--v2-border,#cfd8ce);transition:width 180ms ease,background-color 180ms ease;}',
+      '.v3c-tour-dot.v3c-tour-dot-on{width:20px;background:var(--v2-accent,#103f37);}',
+      '.v3c-tour-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;}',
+      '.v3c-tour-navbtn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:8px 16px;border-radius:999px;border:1.5px solid var(--v2-border-strong,#9fb2a2);background:var(--v2-surface,#fffdf8);color:var(--v2-ink,#1b2d26);font-size:calc(13px * var(--text-scale,1));font-weight:800;cursor:pointer;touch-action:manipulation;}',
+      '.v3c-tour-navbtn:disabled{opacity:0.45;cursor:not-allowed;}',
+      '.v3c-tour-navbtn-primary{background:var(--v2-accent,#103f37);border-color:var(--v2-accent,#103f37);color:#ffffff;}',
+      '.v3c-tour-navbtn-primary:hover:not(:disabled){background:var(--v2-accent-hover,#0a2e28);}',
+      '@media (max-width:600px){.v3c-tour-card{left:10px !important;right:10px !important;top:auto !important;bottom:max(12px,env(safe-area-inset-bottom)) !important;width:auto !important;max-height:44dvh;border-radius:20px;}}',
+      '@media print{.v3c-tour-btn,.v3c-tour-overlay{display:none !important;}}',
+      '@media (prefers-reduced-motion:reduce){.v3c-tour-hole,.v3c-tour-dot,.v3c-tour-btn{transition-duration:0.01ms !important;}.v3c-tour-btn:hover{transform:none !important;}}'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function findTarget(selectorList) {
+    if (!selectorList) return null;
+    var parts = String(selectorList).split(',');
+    for (var i = 0; i < parts.length; i++) {
+      var sel = parts[i].trim();
+      if (!sel) continue;
+      try {
+        var el = document.querySelector(sel);
+        if (el && el.offsetParent !== null) return el;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function setBox(el, x, y, w, h) {
+    el.style.left = Math.round(x) + 'px';
+    el.style.top = Math.round(y) + 'px';
+    el.style.width = Math.max(0, Math.round(w)) + 'px';
+    el.style.height = Math.max(0, Math.round(h)) + 'px';
+  }
+
+  function ensureOverlay() {
+    if (overlay) return;
+    injectStyles();
+
+    overlay = document.createElement('div');
+    overlay.id = 'v3c-tour-overlay';
+    overlay.className = 'v3c-tour-overlay';
+    overlay.setAttribute('data-no-speech', 'true');
+    overlay.hidden = true;
+
+    blockers = [];
+    for (var i = 0; i < 4; i++) {
+      var blk = document.createElement('div');
+      blk.className = 'v3c-tour-blocker';
+      blk.setAttribute('data-no-speech', 'true');
+      blk.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      blockers.push(blk);
+      overlay.appendChild(blk);
+    }
+
+    holeEl = document.createElement('div');
+    holeEl.className = 'v3c-tour-hole';
+    holeEl.setAttribute('data-no-speech', 'true');
+    // When step is view-only (.v3c-tour-hole-locked), absorb taps so modals/tabs cannot open mid-tour
+    holeEl.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    overlay.appendChild(holeEl);
+
+    cardEl = document.createElement('div');
+    cardEl.className = 'v3c-tour-card';
+    cardEl.setAttribute('role', 'dialog');
+    cardEl.setAttribute('aria-modal', 'false');
+    cardEl.setAttribute('aria-labelledby', 'v3c-tour-title');
+    cardEl.setAttribute('data-no-speech', 'true');
+    overlay.appendChild(cardEl);
+
+    document.body.appendChild(overlay);
+  }
+
+  function scrollTargetIntoFrame(targetEl) {
+    if (!targetEl) return;
+    var inHeader = Boolean(targetEl.closest && targetEl.closest('.site-header'));
+    if (inHeader) return;
+
+    var header = document.querySelector('.site-header');
+    var headerH = header ? header.getBoundingClientRect().height : 72;
+    var rect = targetEl.getBoundingClientRect();
+    var docTop = rect.top + (window.scrollY || window.pageYOffset || 0);
+    var desiredY = Math.max(0, Math.round(docTop - headerH - 14));
+
+    // Temporarily release lock, jump cleanly with instant behavior (no drift), then re-lock
+    setScrollLocked(false);
+    var prevScrollBehavior = document.documentElement.style.scrollBehavior;
+    document.documentElement.style.scrollBehavior = 'auto';
+    try {
+      window.scrollTo(0, desiredY);
+    } catch (_) {}
+    document.documentElement.style.scrollBehavior = prevScrollBehavior;
+    setScrollLocked(true);
+  }
+
+  function positionElements(targetEl, isInteractive) {
+    if (!overlay || !holeEl || !cardEl) return;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 640;
+
+    holeEl.classList.toggle('v3c-tour-hole-locked', !isInteractive);
+
+    if (targetEl) {
+      var r = targetEl.getBoundingClientRect();
+      var pad = 6;
+      var top = Math.max(4, r.top - pad);
+      var left = Math.max(4, r.left - pad);
+      var width = Math.min(vw - left - 4, Math.max(40, r.width + pad * 2));
+      var maxH = vw <= 600 ? Math.round(vh * 0.44) : Math.round(vh * 0.50);
+      var height = Math.min(vh - top - 4, Math.max(40, r.height + pad * 2));
+      if (height > maxH) height = maxH;
+
+      holeEl.style.display = 'block';
+      setBox(holeEl, left, top, width, height);
+
+      setBox(blockers[0], 0, 0, vw, top);
+      setBox(blockers[1], 0, top + height, vw, vh - (top + height));
+      setBox(blockers[2], 0, top, left, height);
+      setBox(blockers[3], left + width, top, vw - (left + width), height);
+      for (var b = 0; b < 4; b++) blockers[b].style.display = 'block';
+
+      if (vw > 600) {
+        var cardW = Math.min(390, vw - 24);
+        var cardH = cardEl.offsetHeight || 225;
+        var cardLeft = Math.max(12, Math.min(vw - cardW - 12, left + (width - cardW) / 2));
+        var spaceBelow = vh - (top + height) - 16;
+        var spaceAbove = top - 16;
+        var cardTop;
+        if (spaceBelow >= cardH) {
+          cardTop = top + height + 14;
+        } else if (spaceAbove >= cardH) {
+          cardTop = top - cardH - 14;
+        } else {
+          if (left > cardW + 24) {
+            cardLeft = left - cardW - 14;
+            cardTop = Math.max(12, Math.min(vh - cardH - 12, top));
+          } else if (vw - (left + width) > cardW + 24) {
+            cardLeft = left + width + 14;
+            cardTop = Math.max(12, Math.min(vh - cardH - 12, top));
+          } else {
+            cardTop = Math.max(12, vh - cardH - 16);
+          }
+        }
+        cardEl.style.left = Math.round(cardLeft) + 'px';
+        cardEl.style.top = Math.round(cardTop) + 'px';
+        cardEl.style.bottom = 'auto';
+        cardEl.style.right = 'auto';
+      }
+    } else {
+      holeEl.style.display = 'none';
+      setBox(blockers[0], 0, 0, vw, vh);
+      blockers[0].style.display = 'block';
+      for (var k = 1; k < 4; k++) blockers[k].style.display = 'none';
+
+      if (vw > 600) {
+        var cw = Math.min(390, vw - 24);
+        var ch = cardEl.offsetHeight || 225;
+        cardEl.style.left = Math.round((vw - cw) / 2) + 'px';
+        cardEl.style.top = Math.round(Math.max(20, (vh - ch) / 2)) + 'px';
+        cardEl.style.bottom = 'auto';
+        cardEl.style.right = 'auto';
+      }
+    }
+  }
+
+  function renderStep() {
+    if (!active || !overlay || !cardEl) return;
+    closeConflictingModals();
+    clearTouchTargetClass();
+
+    var c = getCopy();
+    var steps = c.steps || [];
+    if (!steps.length) { stop(true); return; }
+    if (currentStep < 0) currentStep = 0;
+    if (currentStep >= steps.length) { stop(true); return; }
+
+    var step = steps[currentStep];
+    if (step.flashcardStep) suppressFlashcardMiniTutorial();
+
+    var isFirst = currentStep === 0;
+    var isLast = currentStep === steps.length - 1;
+    var stepLabel = c.stepOf
+      .replace('{n}', String(currentStep + 1))
+      .replace('{total}', String(steps.length));
+
+    cardEl.textContent = '';
+
+    var topRow = document.createElement('div');
+    topRow.className = 'v3c-tour-top';
+
+    var badges = document.createElement('div');
+    badges.className = 'v3c-tour-badges';
+
+    var pill = document.createElement('span');
+    pill.className = 'v3c-tour-pill';
+    pill.textContent = stepLabel;
+    badges.appendChild(pill);
+
+    if (step.interactive) {
+      var tryBadge = document.createElement('span');
+      tryBadge.className = 'v3c-tour-try';
+      tryBadge.textContent = c.tryNow;
+      badges.appendChild(tryBadge);
+    }
+
+    var skipBtn = document.createElement('button');
+    skipBtn.type = 'button';
+    skipBtn.className = 'v3c-tour-skip';
+    skipBtn.textContent = c.skip;
+    skipBtn.addEventListener('click', function () { stop(true); });
+
+    topRow.appendChild(badges);
+    topRow.appendChild(skipBtn);
+
+    var titleEl = document.createElement('h3');
+    titleEl.id = 'v3c-tour-title';
+    titleEl.className = 'v3c-tour-title';
+    titleEl.textContent = step.title;
+
+    var bodyEl = document.createElement('p');
+    bodyEl.className = 'v3c-tour-body';
+    bodyEl.textContent = step.body;
+
+    var dots = document.createElement('div');
+    dots.className = 'v3c-tour-dots';
+    dots.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < steps.length; i++) {
+      var dot = document.createElement('span');
+      dot.className = 'v3c-tour-dot' + (i === currentStep ? ' v3c-tour-dot-on' : '');
+      dots.appendChild(dot);
+    }
+
+    var actions = document.createElement('div');
+    actions.className = 'v3c-tour-actions';
+
+    var backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'v3c-tour-navbtn';
+    backBtn.textContent = c.back;
+    backBtn.disabled = isFirst;
+    backBtn.addEventListener('click', function () {
+      if (currentStep > 0) { currentStep -= 1; renderStep(); }
+    });
+
+    var nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'v3c-tour-navbtn v3c-tour-navbtn-primary';
+    nextBtn.textContent = isLast ? c.done : c.next;
+    nextBtn.addEventListener('click', function () {
+      if (isLast) stop(true);
+      else { currentStep += 1; renderStep(); }
+    });
+
+    actions.appendChild(backBtn);
+    actions.appendChild(nextBtn);
+
+    cardEl.appendChild(topRow);
+    cardEl.appendChild(titleEl);
+    cardEl.appendChild(bodyEl);
+    cardEl.appendChild(dots);
+    cardEl.appendChild(actions);
+
+    var targetEl = findTarget(step.selector);
+    scrollTargetIntoFrame(targetEl);
+
+    // On Step 2 (Flashcards), keep touch swipes responsive while blocking vertical page scroll
+    if (step.flashcardStep && targetEl) {
+      targetEl.classList.add('v3c-tour-touch-lock');
+      activeTouchTarget = targetEl;
+    }
+
+    positionElements(targetEl, Boolean(step.interactive));
+    try { nextBtn.focus({ preventScroll: true }); } catch (_) {}
+  }
+
+  function onKeydown(e) {
+    if (!active) return;
+    var k = e.key || '';
+    if (k === 'Escape') {
+      e.preventDefault();
+      stop(true);
+      return;
+    }
+
+    var steps = getCopy().steps || [];
+    var step = steps[currentStep];
+
+    // Block vertical keyboard scrolling (PageUp, PageDown, Home, End, ArrowUp, ArrowDown)
+    if (k === 'PageUp' || k === 'PageDown' || k === 'Home' || k === 'End' || k === 'ArrowUp' || k === 'ArrowDown') {
+      e.preventDefault();
+      return;
+    }
+
+    // Allow flashcard ← / → / Space when testing inside Step 2
+    if (step && step.flashcardStep) {
+      var ae = document.activeElement;
+      if (ae && ae.closest && ae.closest('#practice')) return;
+    }
+
+    if (k === ' ' && !(cardEl && cardEl.contains(document.activeElement))) {
+      e.preventDefault();
+      return;
+    }
+
+    if (cardEl && cardEl.contains(document.activeElement)) {
+      if (k === 'ArrowRight') {
+        e.preventDefault();
+        if (currentStep < steps.length - 1) { currentStep += 1; renderStep(); }
+        else stop(true);
+      } else if (k === 'ArrowLeft') {
+        e.preventDefault();
+        if (currentStep > 0) { currentStep -= 1; renderStep(); }
+      }
+    }
+  }
+
+  function onResize() {
+    if (!active) return;
+    if (resizeTimer) window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(function () {
+      var steps = getCopy().steps || [];
+      if (active && steps[currentStep]) {
+        var step = steps[currentStep];
+        var targetEl = findTarget(step.selector);
+        scrollTargetIntoFrame(targetEl);
+        positionElements(targetEl, Boolean(step.interactive));
+      }
+    }, 60);
+  }
+
+  function start(stepIndex) {
+    closeConflictingModals();
+    ensureOverlay();
+    lastFocused = document.activeElement;
+    active = true;
+    currentStep = (typeof stepIndex === 'number' && stepIndex >= 0) ? stepIndex : 0;
+    overlay.hidden = false;
+
+    setScrollLocked(true);
+    document.addEventListener('keydown', onKeydown);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+
+    renderStep();
+  }
+
+  function stop(markSeen) {
+    if (markSeen !== false) markTourSeen();
+    if (!active) return;
+    active = false;
+    clearTouchTargetClass();
+    setScrollLocked(false);
+    if (overlay) overlay.hidden = true;
+
+    document.removeEventListener('keydown', onKeydown);
+    window.removeEventListener('resize', onResize);
+    window.removeEventListener('wheel', onWheel);
+    window.removeEventListener('touchstart', onTouchStart);
+    window.removeEventListener('touchmove', onTouchMove);
+
+    if (lastFocused && typeof lastFocused.focus === 'function') {
+      try { lastFocused.focus({ preventScroll: true }); } catch (_) {}
+    }
+    lastFocused = null;
+  }
+
+  function syncButtonCopy(btn) {
+    var b = btn || document.getElementById('v3c-tour-btn');
+    if (!b) return;
+    var c = getCopy();
+    b.title = c.btnTitle;
+    b.setAttribute('aria-label', c.btnAria);
+  }
+
+  function installReplayButton() {
+    injectStyles();
+    var navActions = document.querySelector('.nav-actions');
+    if (!navActions || document.getElementById('v3c-tour-btn')) return;
+
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'v3c-tour-btn';
+    btn.className = 'btn btn-outline v3c-tour-btn';
+    btn.setAttribute('data-no-speech', 'true');
+    btn.textContent = '?';
+    syncButtonCopy(btn);
+
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      start(0);
+    });
+
+    var searchBtn = document.getElementById('v3c-global-search-btn');
+    var printBtn = document.getElementById('printTop');
+    if (searchBtn && searchBtn.parentNode === navActions) {
+      navActions.insertBefore(btn, searchBtn.nextSibling);
+    } else if (printBtn && printBtn.parentNode === navActions) {
+      navActions.insertBefore(btn, printBtn);
+    } else {
+      navActions.appendChild(btn);
+    }
+  }
+
+  function setupAutoStart() {
+    if (hasSeenTour()) return;
+
+    var modal = document.getElementById('languageModal');
+    var startBtn = document.getElementById('startWithLanguage');
+
+    function launchOnce() {
+      if (hasSeenTour() || active) return;
+      window.setTimeout(function () {
+        var m = document.getElementById('languageModal');
+        if (!hasSeenTour() && !active && (!m || m.hidden)) start(0);
+      }, 360);
+    }
+
+    if (!modal || modal.hidden) {
+      launchOnce();
+      return;
+    }
+
+    if (startBtn) startBtn.addEventListener('click', launchOnce, { once: true });
+    if (typeof window.MutationObserver === 'function') {
+      try {
+        var mo = new window.MutationObserver(function () {
+          if (modal.hidden) { mo.disconnect(); launchOnce(); }
+        });
+        mo.observe(modal, { attributes: true, attributeFilter: ['hidden'] });
+      } catch (_) {}
+    }
+  }
+
+  function init() {
+    installReplayButton();
+    setupAutoStart();
+
+    if (V2.bridge && typeof V2.bridge.onStateChange === 'function') {
+      V2.bridge.onStateChange(function () {
+        syncButtonCopy();
+        if (active) renderStep();
+      });
+    }
+    var langSel = document.getElementById('languageSelect');
+    if (langSel) {
+      langSel.addEventListener('change', function () {
+        syncButtonCopy();
+        if (active) renderStep();
+      });
+    }
+  }
+
+  C.Tour = {
+    version: '3.2.0-c5-tour',
+    start: start,
+    stop: stop,
+    reset: resetTourSeen,
+    isActive: function () { return active; }
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init, { once: true });
+  } else {
+    init();
+  }
+})(window, document);
+</script>

@@ -1,0 +1,1945 @@
+<script id="v3c-tracing-hi">
+/*
+ * VarnamalaV2 — Part C3a: Stroke-Matched Handwriting & Tracing Studio (Hindi + Bangla)
+ * Compatibility marker: 3.2.0-c3a-canvas
+ * ---------------------------------------------------------------------------
+ * Single-file, offline-first Canvas tracing module (Option A: 1:1 Stroke-Matched Guide).
+ *
+ * Sections
+ *   A. 1:1 Stroke-Matched Canvas Engine + Real-Stroke Playback + Speed Toggle -> VarnamalaV2.C.TracingUI
+ *   B. Hindi Character Registry + Authentic 52-Glyph Stroke Paths             -> VarnamalaV2.C.StrokeRegistry.hi
+ *   C. Authentic 52-Glyph Bangla Stroke Paths (pairs with Part C3b)
+ *
+ * Key design (Option A):
+ *   - The practicing guide background, the animated stroke playback, and the
+ *     auto-check pixel mask are all generated from the EXACT SAME stroke paths
+ *     (zero font-vs-stroke mismatch on Windows or Android).
+ *   - The printed system-font character remains visible in the info card right
+ *     beside the pad for typographic reference.
+ *   - "Watch strokes" always animates step-by-step (even when Android Battery
+ *     Saver / reduced-motion is enabled), with a live 0.6x / 1x / 1.5x speed toggle.
+ *   - Auto-evaluates Traced % & On-track % on every stroke lift (no manual Check button).
+ */
+(function (root) {
+  'use strict';
+
+  if (!root || !root.document) return;
+
+  var document = root.document;
+  var APP = (root.VarnamalaV2 = root.VarnamalaV2 || {});
+  var C = (APP.C = APP.C || {});
+
+  C.StrokeRegistry = C.StrokeRegistry || { hi: [], bn: [] };
+  if (!Array.isArray(C.StrokeRegistry.hi)) C.StrokeRegistry.hi = [];
+  if (!Array.isArray(C.StrokeRegistry.bn)) C.StrokeRegistry.bn = [];
+
+  /* =======================================================================
+   * SECTION A — 1:1 STROKE-MATCHED CANVAS ENGINE & REAL-STROKE PLAYBACK
+   * ======================================================================= */
+
+  var STYLE_ID = 'v3c-tracing-styles';
+  var SCORE_DIM = 120;
+  var RENDER_DIM = 280;
+  var GUIDE_STROKE_WIDTH = 16;
+
+  var COPY = {
+    en: {
+      titleHi: 'Hindi Tracing Studio',
+      titleBn: 'Bangla Tracing Studio',
+      subtitle: 'Watch real handwriting stroke order, then trace directly over the matching guide — checks automatically after every stroke.',
+      script: 'Script',
+      category: 'Category',
+      all: 'All',
+      vowels: 'Vowels',
+      consonants: 'Consonants',
+      conjuncts: 'Conjuncts',
+      hindi: 'Hindi · देवनागरी',
+      bangla: 'Bangla · বাংলা',
+      stageTitle: 'Tracing pad',
+      stageHelp: 'Trace freely across the letter — auto-checks when you lift your finger or mouse.',
+      listen: '🔊 Listen',
+      showGuide: '👁 Show guide',
+      hideGuide: '🙈 Memory mode',
+      demo: '▶ Watch strokes',
+      demoStop: '⏹ Stop',
+      speedTitle: 'Playback speed',
+      strokeStep: 'Stroke {n} / {total}',
+      undo: '↺ Undo',
+      clear: 'Clear',
+      bookmark: '☆ Bookmark',
+      bookmarked: '★ Bookmarked',
+      mastered: 'Mark mastered',
+      masteredDone: 'Mastered ✓',
+      previous: '← Prev',
+      next: 'Next →',
+      peerHi: 'Hindi counterpart',
+      peerBn: 'Bangla counterpart',
+      pronunciation: 'Sound',
+      matraLabel: 'Top bar',
+      matraFull: 'Full headline / matra',
+      matraHalf: 'Half matra',
+      matraGap: 'Split headline (gap)',
+      matraNone: 'No headline',
+      tipLabel: 'Writing tip',
+      coverage: 'Traced',
+      accuracy: 'On-track',
+      statsMastered: 'Mastered',
+      statsPractised: 'Practised',
+      promptStart: 'Tap "Watch strokes" to see real stroke order, or start tracing right away.',
+      promptWatching: 'Watching stroke {n} of {total} — touch the pad anytime to start tracing.',
+      promptKeepGoing: '{cov}% traced ({acc}% on-track). Keep drawing the remaining parts.',
+      promptOffTrack: 'Some ink went outside the outline ({acc}% on-track). Tap Undo or Clear and trace closer to the letter.',
+      promptDone: 'Great job! Letter completed ({cov}% traced, {acc}% on-track).',
+      promptMemoryHint: 'Memory mode: outline hidden. Draw from memory — the guide reveals on completion.',
+      noCharacters: 'No characters loaded for this script yet.'
+    },
+    hi: {
+      titleHi: 'हिन्दी लेखन अभ्यास',
+      titleBn: 'बांग्ला लेखन अभ्यास',
+      subtitle: 'असली हस्तलेखन क्रम देखें और अक्षर पर सीधे लिखें — हर रेखा के बाद अपने-आप जाँच होती है।',
+      script: 'लिपि',
+      category: 'श्रेणी',
+      all: 'सभी',
+      vowels: 'स्वर',
+      consonants: 'व्यंजन',
+      conjuncts: 'संयुक्ताक्षर',
+      hindi: 'हिन्दी · देवनागरी',
+      bangla: 'बांग्ला · বাংলা',
+      stageTitle: 'लेखन पैड',
+      stageHelp: 'अक्षर पर आराम से लिखें — उँगली या माउस उठाते ही अपने-आप जाँच हो जाएगी।',
+      listen: '🔊 सुनें',
+      showGuide: '👁 मार्ग दिखाएँ',
+      hideGuide: '🙈 याद से लिखें',
+      demo: '▶ लिखने का क्रम देखें',
+      demoStop: '⏹ रोकें',
+      speedTitle: 'गति बदलें',
+      strokeStep: 'रेखा {n} / {total}',
+      undo: '↺ वापस',
+      clear: 'साफ़ करें',
+      bookmark: '☆ बुकमार्क',
+      bookmarked: '★ सहेजा गया',
+      mastered: 'सीखा हुआ चिह्नित करें',
+      masteredDone: 'सीख लिया ✓',
+      previous: '← पिछला',
+      next: 'अगला →',
+      peerHi: 'हिन्दी समकक्ष',
+      peerBn: 'बांग्ला समकक्ष',
+      pronunciation: 'उच्चारण',
+      matraLabel: 'शिरोरेखा',
+      matraFull: 'पूर्ण शिरोरेखा / मात्रा',
+      matraHalf: 'अर्ध मात्रा',
+      matraGap: 'खंडित शिरोरेखा (गैप)',
+      matraNone: 'बिना शिरोरेखा',
+      tipLabel: 'लिखने का सुझाव',
+      coverage: 'पूरा हुआ',
+      accuracy: 'सटीकता',
+      statsMastered: 'सीखे हुए',
+      statsPractised: 'अभ्यास किए',
+      promptStart: 'असली क्रम देखने के लिए "लिखने का क्रम देखें" दबाएँ, या सीधे लिखना शुरू करें।',
+      promptWatching: 'रेखा {n} / {total} दिखाई जा रही है — लिखने के लिए पैड पर टैप करें।',
+      promptKeepGoing: '{cov}% पूरा ({acc}% सटीक)। अक्षर के बाकी भाग बनाएं।',
+      promptOffTrack: 'कुछ रेखाएँ अक्षर से बाहर चली गईं ({acc}% सटीक)। "वापस" या "साफ़ करें" दबाकर फिर कोशिश करें।',
+      promptDone: 'बहुत बढ़िया! अक्षर पूरा हुआ ({cov}% पूरा, {acc}% सटीक)।',
+      promptMemoryHint: 'मेमोरी मोड: रूपरेखा छिपी है। याद से लिखें — पूरा होने पर अक्षर दिख जाएगा।',
+      noCharacters: 'इस लिपि के लिए अभी कोई अक्षर लोड नहीं है।'
+    },
+    bn: {
+      titleHi: 'হিন্দি হাতের লেখা অনুশীলন',
+      titleBn: 'বাংলা হাতের লেখা অনুশীলন',
+      subtitle: 'আসল হাতের লেখার ক্রম দেখুন এবং অক্ষরের ওপর সরাসরি লিখুন — প্রতিটি টানের পর স্বয়ংক্রিয়ভাবে যাচাই হয়।',
+      script: 'লিপি',
+      category: 'বিভাগ',
+      all: 'সব',
+      vowels: 'স্বরবর্ণ',
+      consonants: 'ব্যঞ্জনবর্ণ',
+      conjuncts: 'যুক্তাক্ষর',
+      hindi: 'হিন্দি · देवनागरी',
+      bangla: 'বাংলা · বাংলা',
+      stageTitle: 'লেখার প্যাড',
+      stageHelp: 'অক্ষরের ওপর স্বাভাবিকভাবে লিখুন — আঙুল বা মাউস তুললেই স্বয়ংক্রিয়ভাবে যাচাই হবে।',
+      listen: '🔊 শুনুন',
+      showGuide: '👁 গাইড দেখান',
+      hideGuide: '🙈 স্মৃতি থেকে লিখুন',
+      demo: '▶ লেখার ক্রম দেখুন',
+      demoStop: '⏹ থামান',
+      speedTitle: 'গতি পরিবর্তন',
+      strokeStep: 'দাগ {n} / {total}',
+      undo: '↺ পূর্বাবস্থা',
+      clear: 'মুছুন',
+      bookmark: '☆ বুকমার্ক',
+      bookmarked: '★ সংরক্ষিত',
+      mastered: 'আয়ত্ত হয়েছে চিহ্নিত করুন',
+      masteredDone: 'আয়ত্ত হয়েছে ✓',
+      previous: '← আগের',
+      next: 'পরের →',
+      peerHi: 'হিন্দি সমতুল্য',
+      peerBn: 'বাংলা সমতুল্য',
+      pronunciation: 'উচ্চারণ',
+      matraLabel: 'মাত্রা',
+      matraFull: 'পূর্ণমাত্রা',
+      matraHalf: 'অর্ধমাত্রা',
+      matraGap: 'খণ্ডিত শিরোরেখা',
+      matraNone: 'মাত্রাহীন',
+      tipLabel: 'লেখার পরামর্শ',
+      coverage: 'সম্পূর্ণ',
+      accuracy: 'সঠিকতা',
+      statsMastered: 'আয়ত্ত',
+      statsPractised: 'অনুশীলিত',
+      promptStart: 'লেখার আসল ক্রম দেখতে "লেখার ক্রম দেখুন" চাপুন, অথবা এখনই লেখা শুরু করুন।',
+      promptWatching: 'দাগ {n} / {total} দেখানো হচ্ছে — অনুশীলন করতে প্যাডে ট্যাপ করুন।',
+      promptKeepGoing: '{cov}% হয়েছে ({acc}% সঠিক)। বাকি অংশটুকু আঁকুন।',
+      promptOffTrack: 'কিছু দাগ অক্ষরের বাইরে চলে গেছে ({acc}% সঠিক)। পূর্বাবস্থা বা মুছুন চেপে আবার চেষ্টা করুন।',
+      promptDone: 'দারুণ হয়েছে! অক্ষরটি সম্পূর্ণ ({cov}% সম্পূর্ণ, {acc}% সঠিক)।',
+      promptMemoryHint: 'মেমরি মোড: গাইড লুকানো আছে। স্মৃতি থেকে লিখুন — সম্পূর্ণ হলে গাইড দেখা যাবে।',
+      noCharacters: 'এই লিপির জন্য এখনো কোনো অক্ষর লোড হয়নি।'
+    }
+  };
+
+  function safeCall(fn, fallback, ctx, args) {
+    if (typeof fn !== 'function') return fallback;
+    try { return fn.apply(ctx || null, args || []); } catch (_) { return fallback; }
+  }
+
+  function getBridge() { return APP.bridge || {}; }
+
+  function getUiLanguage() {
+    var raw = String(safeCall(getBridge().getUiLang, 'en', getBridge()) || 'en').toLowerCase();
+    if (raw.indexOf('bn') === 0) return 'bn';
+    if (raw.indexOf('hi') === 0) return 'hi';
+    return 'en';
+  }
+
+  function getDirectionScript() {
+    var raw = String(safeCall(getBridge().getDirection, 'bn-hi', getBridge()) || 'bn-hi').toLowerCase().replace(/\s/g, '');
+    if (raw.indexOf('hi-bn') === 0 || raw.indexOf('hi_to_bn') === 0 || raw.indexOf('hindi-bangla') === 0 || raw.indexOf('hi2bn') === 0) {
+      return 'bn';
+    }
+    return 'hi';
+  }
+
+  function dirForScript(sc) { return sc === 'bn' ? 'hi-bn' : 'bn-hi'; }
+
+  function prefersReducedMotion() {
+    var ui = APP.ui || {};
+    if (typeof ui.prefersReducedMotion === 'function') {
+      return Boolean(safeCall(ui.prefersReducedMotion, false, ui));
+    }
+    try { return Boolean(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (_) { return false; }
+  }
+
+  function fmt(str, map) {
+    return String(str || '').replace(/\{(\w+)\}/g, function (_, k) {
+      return map && map[k] != null ? String(map[k]) : '';
+    });
+  }
+
+  function getRegistry(script) {
+    var reg = C.StrokeRegistry || {};
+    return Array.isArray(reg[script]) ? reg[script] : [];
+  }
+
+  function injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    var style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = [
+      '.v3c-tr-shell,.v3c-tr-shell *{box-sizing:border-box;}',
+      '.v3c-tr-shell{max-width:940px;margin:0 auto;display:flex;flex-direction:column;gap:14px;color:var(--v2-ink,#1b2d26);font-family:inherit;}',
+      '.v3c-tr-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;}',
+      '.v3c-tr-title{margin:0;font-size:clamp(1.18rem,2.5vw,1.5rem);font-weight:850;color:var(--v2-accent,#103f37);line-height:1.25;}',
+      '.v3c-tr-sub{margin:4px 0 0;font-size:calc(13px * var(--text-scale,1));color:var(--v2-ink-muted,#4b5c54);}',
+      '.v3c-tr-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;}',
+      '.v3c-tr-pills{display:flex;flex-wrap:wrap;gap:6px;}',
+      '.v3c-tr-pill{min-height:38px;padding:6px 13px;border-radius:999px;border:1.5px solid var(--v2-border,#cfd8ce);background:var(--v2-surface,#fffdf8);color:var(--v2-ink,#1b2d26);font-size:calc(12px * var(--text-scale,1));font-weight:800;cursor:pointer;touch-action:manipulation;}',
+      '.v3c-tr-pill.v3c-is-on{background:var(--v2-accent,#103f37);border-color:var(--v2-accent,#103f37);color:#ffffff;}',
+      '.v3c-tr-strip{display:flex;flex-wrap:wrap;gap:6px;padding:10px;border-radius:16px;border:1.5px solid var(--v2-border,#cfd8ce);background:var(--v2-surface-2,#f4f6f1);max-height:142px;overflow-y:auto;overscroll-behavior:contain;}',
+      '.v3c-tr-char{position:relative;min-width:44px;min-height:44px;padding:4px 7px;border-radius:12px;border:1.5px solid var(--v2-border,#cfd8ce);background:var(--v2-surface,#fffdf8);color:var(--v2-ink,#1b2d26);font-size:21px;font-weight:800;line-height:1.2;cursor:pointer;touch-action:manipulation;transition:border-color 140ms ease,background-color 140ms ease;}',
+      '.v3c-tr-char:hover{border-color:var(--v2-accent,#103f37);}',
+      '.v3c-tr-char.v3c-is-on{background:var(--v2-accent,#103f37);border-color:var(--v2-accent,#103f37);color:#ffffff;}',
+      '.v3c-tr-char.v3c-is-mastered::after{content:"\\2713";position:absolute;top:2px;right:2px;width:14px;height:14px;border-radius:50%;background:var(--v2-green-border,#3d8453);color:#ffffff;font-size:9px;font-weight:900;display:grid;place-items:center;}',
+      '.v3c-tr-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(260px,0.9fr);gap:16px;align-items:start;}',
+      '.v3c-tr-pad-card{display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px 20px;border-radius:20px;border:1.5px solid var(--v2-border,#cfd8ce);background:var(--v2-surface-2,#f4f6f1);}',
+      '.v3c-tr-pad-top{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
+      '.v3c-tr-pad-label{font-size:calc(13px * var(--text-scale,1));font-weight:850;color:var(--v2-accent,#103f37);}',
+      '.v3c-tr-step-badge{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;background:var(--v2-amber-bg,#fdf3da);border:1px solid var(--v2-amber-border,#b87b16);color:var(--v2-amber-ink,#573604);font-size:11.5px;font-weight:850;}',
+      '.v3c-tr-step-badge[hidden]{display:none !important;}',
+      '.v3c-tr-meter-row{width:100%;display:flex;flex-direction:column;gap:5px;}',
+      '.v3c-tr-meter-meta{display:flex;justify-content:space-between;gap:8px;font-size:calc(12px * var(--text-scale,1));font-weight:800;color:var(--v2-ink-muted,#4b5c54);}',
+      '.v3c-tr-meter-track{width:100%;height:9px;border-radius:999px;background:#dfe6df;overflow:hidden;}',
+      '.v3c-tr-meter-fill{height:100%;width:0%;border-radius:inherit;background:var(--v2-accent,#103f37);transition:width 180ms ease,background-color 180ms ease;}',
+      '.v3c-tr-meter-fill.v3c-is-good{background:var(--v2-green-border,#3d8453);}',
+      '.v3c-tr-meter-fill.v3c-is-warn{background:var(--v2-amber-border,#b87b16);}',
+      '.v3c-tr-stage{position:relative;width:min(300px,100%);aspect-ratio:1/1;border-radius:20px;border:2px solid var(--v2-border-strong,#9fb2a2);background:#fffefb;box-shadow:var(--v2-shadow-sm,0 4px 14px rgba(24,44,35,0.07));overflow:hidden;user-select:none;-webkit-user-select:none;}',
+      '.v3c-tr-stage.v3c-is-done{border-color:var(--v2-green-border,#3d8453);box-shadow:0 0 0 3px rgba(61,132,83,0.18);}',
+      '.v3c-tr-guide,.v3c-tr-ink{position:absolute;inset:0;width:100%;height:100%;display:block;}',
+      '.v3c-tr-guide{pointer-events:none;}',
+      '.v3c-tr-ink{cursor:crosshair;touch-action:none;-webkit-tap-highlight-color:transparent;}',
+      '.v3c-tr-help{margin:0;text-align:center;font-size:calc(12px * var(--text-scale,1));color:var(--v2-ink-muted,#4b5c54);}',
+      '.v3c-tr-pad-btns{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;width:100%;}',
+      '.v3c-tr-side{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:20px;border:1.5px solid var(--v2-border,#cfd8ce);background:var(--v2-surface,#fffdf8);}',
+      '.v3c-tr-charhead{display:flex;align-items:center;gap:13px;padding-bottom:12px;border-bottom:1px solid var(--v2-border,#cfd8ce);}',
+      '.v3c-tr-glyphbox{flex:0 0 68px;width:68px;height:68px;display:grid;place-items:center;border-radius:16px;border:1.5px solid var(--v2-border,#cfd8ce);background:var(--v2-surface-2,#f4f6f1);color:var(--v2-accent,#103f37);font-size:40px;font-weight:850;line-height:1;}',
+      '.v3c-tr-charinfo h3{margin:0;font-size:calc(16px * var(--text-scale,1));font-weight:850;color:var(--v2-ink,#1b2d26);}',
+      '.v3c-tr-charinfo p{margin:3px 0 0;font-size:calc(12.5px * var(--text-scale,1));color:var(--v2-ink-muted,#4b5c54);}',
+      '.v3c-tr-meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;}',
+      '.v3c-tr-meta-box{padding:9px 10px;border-radius:12px;background:var(--v2-surface-2,#f4f6f1);border:1px solid var(--v2-border,#cfd8ce);}',
+      '.v3c-tr-meta-box span{display:block;font-size:11px;font-weight:750;color:var(--v2-ink-muted,#4b5c54);}',
+      '.v3c-tr-meta-box strong{display:block;margin-top:2px;font-size:calc(14px * var(--text-scale,1));font-weight:850;color:var(--v2-ink,#1b2d26);}',
+      '.v3c-tr-tip{padding:11px 13px;border-radius:14px;border-left:4px solid var(--v2-blue-border,#3c75a8);background:var(--v2-blue-bg,#e8f1fa);color:var(--v2-blue-ink,#153c61);font-size:calc(12.5px * var(--text-scale,1));line-height:1.5;}',
+      '.v3c-tr-tip strong{display:block;margin-bottom:3px;font-size:11.5px;text-transform:uppercase;letter-spacing:0.04em;}',
+      '.v3c-tr-status{min-height:46px;padding:10px 12px;border-radius:12px;border:1.5px solid var(--v2-border,#cfd8ce);background:var(--v2-surface-2,#f4f6f1);color:var(--v2-ink,#1b2d26);font-size:calc(12.5px * var(--text-scale,1));font-weight:750;line-height:1.45;}',
+      '.v3c-tr-status.v3c-is-good{background:var(--v2-green-bg,#e7f4ea);border-color:var(--v2-green-border,#3d8453);color:var(--v2-green-ink,#144424);}',
+      '.v3c-tr-status.v3c-is-warn{background:var(--v2-amber-bg,#fdf3da);border-color:var(--v2-amber-border,#b87b16);color:var(--v2-amber-ink,#573604);}',
+      '.v3c-tr-btnrow{display:flex;flex-wrap:wrap;gap:7px;}',
+      '.v3c-tr-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:7px 13px;border-radius:999px;border:1.5px solid var(--v2-border-strong,#9fb2a2);background:var(--v2-surface,#fffdf8);color:var(--v2-ink,#1b2d26);font-size:calc(12.5px * var(--text-scale,1));font-weight:800;cursor:pointer;touch-action:manipulation;}',
+      '.v3c-tr-btn:hover:not(:disabled){border-color:var(--v2-accent,#103f37);}',
+      '.v3c-tr-btn:disabled{opacity:0.45;cursor:not-allowed;}',
+      '.v3c-tr-btn-primary{background:var(--v2-accent,#103f37);border-color:var(--v2-accent,#103f37);color:#ffffff;}',
+      '.v3c-tr-btn-green{background:var(--v2-green-bg,#e7f4ea);border-color:var(--v2-green-border,#3d8453);color:var(--v2-green-ink,#144424);}',
+      '.v3c-tr-btn-amber{background:var(--v2-amber-bg,#fdf3da);border-color:var(--v2-amber-border,#b87b16);color:var(--v2-amber-ink,#573604);}',
+      '.v3c-tr-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;border-top:1px solid var(--v2-border,#cfd8ce);}',
+      '.v3c-tr-stats{font-size:calc(12.5px * var(--text-scale,1));font-weight:800;color:var(--v2-ink-muted,#4b5c54);}',
+      '@media (max-width:760px){.v3c-tr-grid{grid-template-columns:1fr;}.v3c-tr-pad-card{padding:14px 22px;}}',
+      '@media print{.v3c-tr-shell{display:none !important;}}'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  /* -----------------------------------------------------------------------
+   * OPTION A: Single Source of Truth Stroke-Built Glyph Model
+   * Both the faint background guide, animated strokes, and auto-check mask
+   * come directly from the exact same smooth stroke polylines -> 100% 1:1.
+   * ----------------------------------------------------------------------- */
+  function densifySmoothPath(pts, stepsPerSeg) {
+    if (!pts || pts.length < 2) return pts || [];
+    var dense = [pts[0]];
+    var n = pts.length;
+    stepsPerSeg = stepsPerSeg || 12;
+
+    if (n === 2) {
+      for (var k = 1; k <= stepsPerSeg; k++) {
+        var f = k / stepsPerSeg;
+        dense.push({
+          x: pts[0].x + (pts[1].x - pts[0].x) * f,
+          y: pts[0].y + (pts[1].y - pts[0].y) * f
+        });
+      }
+      return dense;
+    }
+
+    var prevX = pts[0].x, prevY = pts[0].y;
+    for (var i = 1; i < n; i++) {
+      var cx = pts[i].x, cy = pts[i].y;
+      var ex = (i < n - 1) ? (pts[i].x + pts[i + 1].x) * 0.5 : pts[i].x;
+      var ey = (i < n - 1) ? (pts[i].y + pts[i + 1].y) * 0.5 : pts[i].y;
+      for (var s = 1; s <= stepsPerSeg; s++) {
+        var t = s / stepsPerSeg;
+        var mt = 1 - t;
+        dense.push({
+          x: mt * mt * prevX + 2 * mt * t * cx + t * t * ex,
+          y: mt * mt * prevY + 2 * mt * t * cy + t * t * ey
+        });
+      }
+      prevX = ex;
+      prevY = ey;
+    }
+    return dense;
+  }
+
+  function isDotRawStroke(rawPts) {
+    if (!rawPts || rawPts.length < 4) return false;
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (var i = 0; i < rawPts.length; i++) {
+      if (rawPts[i][0] < minX) minX = rawPts[i][0];
+      if (rawPts[i][0] > maxX) maxX = rawPts[i][0];
+      if (rawPts[i][1] < minY) minY = rawPts[i][1];
+      if (rawPts[i][1] > maxY) maxY = rawPts[i][1];
+    }
+    return (maxX - minX) <= 14 && (maxY - minY) <= 14;
+  }
+
+  function tracePartialStroke(ctx, strokeObj, fraction, strokeWidth) {
+    if (strokeObj.isDot) {
+      var r = Math.max(0.5, (strokeWidth * 0.56) * Math.min(1, Math.max(0, fraction)));
+      ctx.beginPath();
+      ctx.arc(strokeObj.center.x, strokeObj.center.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      return strokeObj.center;
+    }
+
+    var pts = strokeObj.pts;
+    if (!pts || !pts.length) return null;
+    if (pts.length === 1 || fraction <= 0) return pts[0];
+    var targetLen = Math.min(strokeObj.total, Math.max(0, fraction) * strokeObj.total);
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    var tip = pts[0];
+    for (var i = 1; i < pts.length; i++) {
+      if (strokeObj.cum[i] <= targetLen) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+        tip = pts[i];
+      } else {
+        var segStart = strokeObj.cum[i - 1];
+        var segLen = Math.max(0.0001, strokeObj.cum[i] - segStart);
+        var local = (targetLen - segStart) / segLen;
+        var ix = pts[i - 1].x + (pts[i].x - pts[i - 1].x) * local;
+        var iy = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * local;
+        ctx.lineTo(ix, iy);
+        tip = { x: ix, y: iy };
+        break;
+      }
+    }
+    ctx.stroke();
+    return tip;
+  }
+
+  function buildGlyphModel(entry) {
+    var rawList = (entry && entry.script === 'bn')
+      ? (BN_STROKES[entry.char] || null)
+      : (entry && entry.strokes && entry.strokes.length ? entry.strokes : null);
+
+    if (!rawList || !rawList.length) {
+      rawList = [];
+      if (entry && (entry.matraType === 'full' || entry.matraType === 'half')) {
+        rawList.push([[6, 0], [entry.matraType === 'half' ? 68 : 94, 0]]);
+      }
+      rawList.push([[32, 14], [24, 52], [44, 86], [76, 56], [76, 92]]);
+    }
+
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (var s = 0; s < rawList.length; s++) {
+      for (var p = 0; p < rawList[s].length; p++) {
+        var rx = rawList[s][p][0];
+        var ry = rawList[s][p][1];
+        if (rx < minX) minX = rx;
+        if (rx > maxX) maxX = rx;
+        if (ry < minY) minY = ry;
+        if (ry > maxY) maxY = ry;
+      }
+    }
+    if (!isFinite(minX)) { minX = 0; maxX = 100; minY = 0; maxY = 100; }
+
+    var bw = Math.max(10, maxX - minX);
+    var bh = Math.max(10, maxY - minY);
+    var safeBox = RENDER_DIM * 0.70;
+    var scale = Math.min(safeBox / bw, safeBox / bh, 2.25);
+    var dw = bw * scale;
+    var dh = bh * scale;
+    var offX = (RENDER_DIM - dw) / 2 - minX * scale;
+    var offY = (RENDER_DIM - dh) / 2 - minY * scale;
+
+    var topBarY = (entry && entry.matraType !== 'none')
+      ? (offY + 0 * scale)
+      : (RENDER_DIM * 0.24);
+    var baseY = Math.min(RENDER_DIM - 18, offY + maxY * scale);
+
+    var strokes = [];
+    for (var i = 0; i < rawList.length; i++) {
+      var rawPts = rawList[i];
+      var isDot = isDotRawStroke(rawPts);
+      var mapped = [];
+      for (var j = 0; j < rawPts.length; j++) {
+        mapped.push({
+          x: offX + rawPts[j][0] * scale,
+          y: offY + rawPts[j][1] * scale
+        });
+      }
+
+      if (isDot) {
+        var sx = 0, sy = 0;
+        var cnt = Math.max(1, mapped.length - 1);
+        for (var dIdx = 0; dIdx < cnt; dIdx++) { sx += mapped[dIdx].x; sy += mapped[dIdx].y; }
+        var center = { x: sx / cnt, y: sy / cnt };
+        strokes.push({
+          isDot: true,
+          center: center,
+          pts: [center],
+          cum: [0],
+          total: 1,
+          duration: 340
+        });
+        continue;
+      }
+
+      var dense = densifySmoothPath(mapped, 12);
+      var cum = [0], total = 0;
+      for (var k = 1; k < dense.length; k++) {
+        var seg = Math.hypot(dense[k].x - dense[k - 1].x, dense[k].y - dense[k - 1].y);
+        total += seg;
+        cum.push(total);
+      }
+      var dur = Math.max(420, Math.min(1150, Math.round(total * 3.1 + 260)));
+      strokes.push({
+        isDot: false,
+        pts: dense,
+        cum: cum,
+        total: Math.max(1, total),
+        duration: dur
+      });
+    }
+
+    var normCanvas = document.createElement('canvas');
+    normCanvas.width = RENDER_DIM;
+    normCanvas.height = RENDER_DIM;
+    var nctx = normCanvas.getContext('2d');
+    nctx.save();
+    nctx.strokeStyle = '#000000';
+    nctx.fillStyle = '#000000';
+    nctx.lineWidth = GUIDE_STROKE_WIDTH;
+    nctx.lineCap = 'round';
+    nctx.lineJoin = 'round';
+    for (var m = 0; m < strokes.length; m++) {
+      tracePartialStroke(nctx, strokes[m], 1, GUIDE_STROKE_WIDTH);
+    }
+    nctx.restore();
+
+    var maskCanvas = document.createElement('canvas');
+    maskCanvas.width = SCORE_DIM;
+    maskCanvas.height = SCORE_DIM;
+    var mctx = maskCanvas.getContext('2d');
+    mctx.drawImage(normCanvas, 0, 0, SCORE_DIM, SCORE_DIM);
+    var mdata = mctx.getImageData(0, 0, SCORE_DIM, SCORE_DIM).data;
+
+    var totalPx = SCORE_DIM * SCORE_DIM;
+    var coreMask = new Uint8Array(totalPx);
+    var coreCount = 0;
+    for (var ci = 0; ci < totalPx; ci++) {
+      if (mdata[ci * 4 + 3] >= 55) { coreMask[ci] = 1; coreCount++; }
+    }
+
+    var tolMask = new Uint8Array(totalPx);
+    var rad = 7, radSq = rad * rad;
+    for (var py = 0; py < SCORE_DIM; py++) {
+      for (var px = 0; px < SCORE_DIM; px++) {
+        if (!coreMask[py * SCORE_DIM + px]) continue;
+        var y0 = Math.max(0, py - rad), y1 = Math.min(SCORE_DIM - 1, py + rad);
+        var x0 = Math.max(0, px - rad), x1 = Math.min(SCORE_DIM - 1, px + rad);
+        for (var ny = y0; ny <= y1; ny++) {
+          var dy2 = (ny - py) * (ny - py), nRow = ny * SCORE_DIM;
+          for (var nx = x0; nx <= x1; nx++) {
+            if ((nx - px) * (nx - px) + dy2 <= radSq) tolMask[nRow + nx] = 1;
+          }
+        }
+      }
+    }
+
+    return {
+      normCanvas: normCanvas,
+      strokes: strokes,
+      box: { topBarY: topBarY, baseY: baseY },
+      coreMask: coreMask,
+      tolMask: tolMask,
+      coreCount: Math.max(1, coreCount)
+    };
+  }
+
+  function drawStrokesOnContext(ctx, strokes, dim, lineWidth, color) {
+    ctx.clearRect(0, 0, dim, dim);
+    if (!strokes || !strokes.length) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (var s = 0; s < strokes.length; s++) {
+      var pts = strokes[s];
+      if (!pts || !pts.length) continue;
+      if (pts.length === 1) {
+        ctx.beginPath();
+        ctx.arc(pts[0].x * dim, pts[0].y * dim, lineWidth * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x * dim, pts[0].y * dim);
+      for (var p = 1; p < pts.length - 1; p++) {
+        var mx = ((pts[p].x + pts[p + 1].x) * 0.5) * dim;
+        var my = ((pts[p].y + pts[p + 1].y) * 0.5) * dim;
+        ctx.quadraticCurveTo(pts[p].x * dim, pts[p].y * dim, mx, my);
+      }
+      var last = pts[pts.length - 1];
+      ctx.lineTo(last.x * dim, last.y * dim);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function evaluateStrokes(model, strokes) {
+    if (!model || !strokes || !strokes.length) {
+      return { coverage: 0, accuracy: 100, hasInk: false };
+    }
+
+    var covCanvas = document.createElement('canvas');
+    covCanvas.width = SCORE_DIM;
+    covCanvas.height = SCORE_DIM;
+    var cctx = covCanvas.getContext('2d');
+    drawStrokesOnContext(cctx, strokes, SCORE_DIM, 14, '#000000');
+    var cdata = cctx.getImageData(0, 0, SCORE_DIM, SCORE_DIM).data;
+
+    var precCanvas = document.createElement('canvas');
+    precCanvas.width = SCORE_DIM;
+    precCanvas.height = SCORE_DIM;
+    var pctx = precCanvas.getContext('2d');
+    drawStrokesOnContext(pctx, strokes, SCORE_DIM, 5, '#000000');
+    var pdata = pctx.getImageData(0, 0, SCORE_DIM, SCORE_DIM).data;
+
+    var totalPx = SCORE_DIM * SCORE_DIM;
+    var coveredCore = 0, userInkPx = 0, onTrackPx = 0;
+    for (var i = 0; i < totalPx; i++) {
+      if (model.coreMask[i] && cdata[i * 4 + 3] > 30) coveredCore++;
+      if (pdata[i * 4 + 3] > 30) {
+        userInkPx++;
+        if (model.tolMask[i]) onTrackPx++;
+      }
+    }
+    if (userInkPx === 0) return { coverage: 0, accuracy: 100, hasInk: false };
+    return {
+      coverage: Math.min(100, Math.round((coveredCore / model.coreCount) * 100)),
+      accuracy: Math.min(100, Math.round((onTrackPx / userInkPx) * 100)),
+      hasInk: true
+    };
+  }
+
+  function mount(container, options) {
+    options = options || {};
+    if (typeof container === 'string') {
+      try { container = document.querySelector(container); } catch (_) { container = null; }
+    }
+    if (!container || !container.appendChild) return null;
+
+    injectStyles();
+
+    var uiLang = getUiLanguage();
+    var script = options.script === 'bn' ? 'bn' : (options.script === 'hi' ? 'hi' : getDirectionScript());
+    var scriptManual = Boolean(options.script);
+    var groupFilter = options.group || 'all';
+    var currentChar = options.initialChar || '';
+    var currentEntry = null;
+    var guideVisible = options.guideVisible !== false;
+    var userStrokes = [];
+    var activeStroke = null;
+    var activePointerId = null;
+    var completed = false;
+    var lastEval = { coverage: 0, accuracy: 100, hasInk: false };
+    var glyphModel = null;
+    var demoRaf = 0;
+    var demoState = null;
+    var demoSpeeds = [0.6, 1, 1.5];
+    var demoSpeedIdx = 1;
+    var destroyed = false;
+    var unsubscribeState = null;
+    var listeners = [];
+
+    var host = document.createElement('div');
+    host.className = 'v3c-tr-shell';
+    host.setAttribute('data-no-speech', 'true');
+    host.setAttribute('data-v3c-version', '3.5.0-c3a-stroke-matched');
+
+    function on(el, evt, fn, opts) {
+      el.addEventListener(evt, fn, opts || false);
+      listeners.push([el, evt, fn, opts || false]);
+    }
+
+    function t(key) {
+      var dict = COPY[uiLang] || COPY.en;
+      return dict[key] != null ? dict[key] : (COPY.en[key] || key);
+    }
+
+    function getEntries() { return getRegistry(script); }
+    function getFiltered() {
+      var list = getEntries();
+      return groupFilter === 'all' ? list : list.filter(function (e) { return e.group === groupFilter; });
+    }
+    function findEntry(ch) {
+      var list = getEntries();
+      for (var i = 0; i < list.length; i++) if (list[i].char === ch) return list[i];
+      return null;
+    }
+    function isMastered(ch) {
+      var trApi = C.tracing || {};
+      return Boolean(safeCall(trApi.isMastered, false, trApi, [dirForScript(script), ch]));
+    }
+    function isBookmarked(ch) {
+      var bmApi = C.bookmarks || {};
+      return Boolean(safeCall(bmApi.has, false, bmApi, [dirForScript(script), 'trace:' + script + ':' + ch]));
+    }
+    function matraLabel(mt) {
+      if (mt === 'full') return t('matraFull');
+      if (mt === 'half') return t('matraHalf');
+      if (mt === 'gap') return t('matraGap');
+      return t('matraNone');
+    }
+
+    /* ---------------- Build DOM skeleton ---------------- */
+    var head = document.createElement('div');
+    head.className = 'v3c-tr-head';
+    var headText = document.createElement('div');
+    var titleEl = document.createElement('h2');
+    titleEl.className = 'v3c-tr-title';
+    var subEl = document.createElement('p');
+    subEl.className = 'v3c-tr-sub';
+    headText.appendChild(titleEl);
+    headText.appendChild(subEl);
+    head.appendChild(headText);
+
+    var controls = document.createElement('div');
+    controls.className = 'v3c-tr-controls';
+    var scriptPills = document.createElement('div');
+    scriptPills.className = 'v3c-tr-pills';
+    var groupPills = document.createElement('div');
+    groupPills.className = 'v3c-tr-pills';
+    controls.appendChild(scriptPills);
+    controls.appendChild(groupPills);
+
+    var strip = document.createElement('div');
+    strip.className = 'v3c-tr-strip';
+
+    var grid = document.createElement('div');
+    grid.className = 'v3c-tr-grid';
+
+    var padCard = document.createElement('section');
+    padCard.className = 'v3c-tr-pad-card';
+
+    var padTop = document.createElement('div');
+    padTop.className = 'v3c-tr-pad-top';
+    var padLabel = document.createElement('span');
+    padLabel.className = 'v3c-tr-pad-label';
+    var stepBadge = document.createElement('span');
+    stepBadge.className = 'v3c-tr-step-badge';
+    stepBadge.hidden = true;
+    var padCounter = document.createElement('span');
+    padCounter.className = 'v3c-tr-stats';
+    padTop.appendChild(padLabel);
+    padTop.appendChild(stepBadge);
+    padTop.appendChild(padCounter);
+
+    var meterRow = document.createElement('div');
+    meterRow.className = 'v3c-tr-meter-row';
+    var meterMeta = document.createElement('div');
+    meterMeta.className = 'v3c-tr-meter-meta';
+    var covLabel = document.createElement('span');
+    var accLabel = document.createElement('span');
+    meterMeta.appendChild(covLabel);
+    meterMeta.appendChild(accLabel);
+    var meterTrack = document.createElement('div');
+    meterTrack.className = 'v3c-tr-meter-track';
+    var meterFill = document.createElement('div');
+    meterFill.className = 'v3c-tr-meter-fill';
+    meterTrack.appendChild(meterFill);
+    meterRow.appendChild(meterMeta);
+    meterRow.appendChild(meterTrack);
+
+    var stage = document.createElement('div');
+    stage.className = 'v3c-tr-stage';
+    var guideCanvas = document.createElement('canvas');
+    guideCanvas.className = 'v3c-tr-guide';
+    guideCanvas.width = RENDER_DIM;
+    guideCanvas.height = RENDER_DIM;
+    var inkCanvas = document.createElement('canvas');
+    inkCanvas.className = 'v3c-tr-ink';
+    inkCanvas.width = RENDER_DIM;
+    inkCanvas.height = RENDER_DIM;
+    stage.appendChild(guideCanvas);
+    stage.appendChild(inkCanvas);
+
+    var helpP = document.createElement('p');
+    helpP.className = 'v3c-tr-help';
+
+    var padBtns = document.createElement('div');
+    padBtns.className = 'v3c-tr-pad-btns';
+    function mkBtn(cls) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'v3c-tr-btn' + (cls ? ' ' + cls : '');
+      return b;
+    }
+    var demoBtn = mkBtn('v3c-tr-btn-amber');
+    var speedBtn = mkBtn('');
+    var undoBtn = mkBtn('');
+    var clearBtn = mkBtn('');
+    var guideBtn = mkBtn('');
+    padBtns.appendChild(demoBtn);
+    padBtns.appendChild(speedBtn);
+    padBtns.appendChild(undoBtn);
+    padBtns.appendChild(clearBtn);
+    padBtns.appendChild(guideBtn);
+
+    padCard.appendChild(padTop);
+    padCard.appendChild(meterRow);
+    padCard.appendChild(stage);
+    padCard.appendChild(helpP);
+    padCard.appendChild(padBtns);
+
+    var side = document.createElement('section');
+    side.className = 'v3c-tr-side';
+
+    var charHead = document.createElement('div');
+    charHead.className = 'v3c-tr-charhead';
+    var glyphBox = document.createElement('div');
+    glyphBox.className = 'v3c-tr-glyphbox';
+    var charInfo = document.createElement('div');
+    charInfo.className = 'v3c-tr-charinfo';
+    var charTitle = document.createElement('h3');
+    var charPron = document.createElement('p');
+    charInfo.appendChild(charTitle);
+    charInfo.appendChild(charPron);
+    charHead.appendChild(glyphBox);
+    charHead.appendChild(charInfo);
+
+    var metaGrid = document.createElement('div');
+    metaGrid.className = 'v3c-tr-meta';
+    var peerBox = document.createElement('div');
+    peerBox.className = 'v3c-tr-meta-box';
+    var peerLbl = document.createElement('span');
+    var peerVal = document.createElement('strong');
+    peerBox.appendChild(peerLbl);
+    peerBox.appendChild(peerVal);
+
+    var matraBox = document.createElement('div');
+    matraBox.className = 'v3c-tr-meta-box';
+    var matraLbl = document.createElement('span');
+    var matraVal = document.createElement('strong');
+    matraBox.appendChild(matraLbl);
+    matraBox.appendChild(matraVal);
+    metaGrid.appendChild(peerBox);
+    metaGrid.appendChild(matraBox);
+
+    var tipBox = document.createElement('div');
+    tipBox.className = 'v3c-tr-tip';
+    var tipTitle = document.createElement('strong');
+    var tipBody = document.createElement('span');
+    tipBox.appendChild(tipTitle);
+    tipBox.appendChild(tipBody);
+
+    var statusBox = document.createElement('div');
+    statusBox.className = 'v3c-tr-status';
+    statusBox.setAttribute('role', 'status');
+    statusBox.setAttribute('aria-live', 'polite');
+
+    var actionRow = document.createElement('div');
+    actionRow.className = 'v3c-tr-btnrow';
+    var listenBtn = mkBtn('v3c-tr-btn-primary');
+    var bookmarkBtn = mkBtn('');
+    var masterBtn = mkBtn('');
+    actionRow.appendChild(listenBtn);
+    actionRow.appendChild(bookmarkBtn);
+    actionRow.appendChild(masterBtn);
+
+    side.appendChild(charHead);
+    side.appendChild(metaGrid);
+    side.appendChild(tipBox);
+    side.appendChild(statusBox);
+    side.appendChild(actionRow);
+
+    grid.appendChild(padCard);
+    grid.appendChild(side);
+
+    var foot = document.createElement('div');
+    foot.className = 'v3c-tr-foot';
+    var statsEl = document.createElement('span');
+    statsEl.className = 'v3c-tr-stats';
+    var navRow = document.createElement('div');
+    navRow.className = 'v3c-tr-btnrow';
+    var prevBtn = mkBtn('');
+    var nextBtn = mkBtn('v3c-tr-btn-primary');
+    navRow.appendChild(prevBtn);
+    navRow.appendChild(nextBtn);
+    foot.appendChild(statsEl);
+    foot.appendChild(navRow);
+
+    host.appendChild(head);
+    host.appendChild(controls);
+    host.appendChild(strip);
+    host.appendChild(grid);
+    host.appendChild(foot);
+    container.innerHTML = '';
+    container.appendChild(host);
+
+    /* ---------------- 1:1 Stroke-Matched Guide & Playback ---------------- */
+    function stopDemo(silent) {
+      if (demoRaf) {
+        root.cancelAnimationFrame(demoRaf);
+        demoRaf = 0;
+      }
+      var wasRunning = Boolean(demoState);
+      demoState = null;
+      stepBadge.hidden = true;
+      demoBtn.textContent = t('demo');
+      if (wasRunning && !silent) {
+        drawGuideCanvas();
+        updateFeedbackAndMeters();
+      }
+    }
+
+    function drawRulingGrid(ctx) {
+      ctx.save();
+      ctx.strokeStyle = '#e2e9e2';
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([5, 5]);
+      var topY = (glyphModel && glyphModel.box) ? glyphModel.box.topBarY : RENDER_DIM * 0.24;
+      var baseY = (glyphModel && glyphModel.box) ? glyphModel.box.baseY : RENDER_DIM * 0.84;
+      [topY, (topY + baseY) * 0.5, baseY].forEach(function (yy) {
+        ctx.beginPath();
+        ctx.moveTo(14, yy);
+        ctx.lineTo(RENDER_DIM - 14, yy);
+        ctx.stroke();
+      });
+      ctx.beginPath();
+      ctx.moveTo(RENDER_DIM * 0.50, 14);
+      ctx.lineTo(RENDER_DIM * 0.50, RENDER_DIM - 14);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawTintedNorm(ctx, fillStyle) {
+      var tint = document.createElement('canvas');
+      tint.width = RENDER_DIM;
+      tint.height = RENDER_DIM;
+      var tctx = tint.getContext('2d');
+      tctx.drawImage(glyphModel.normCanvas, 0, 0);
+      tctx.globalCompositeOperation = 'source-in';
+      tctx.fillStyle = fillStyle;
+      tctx.fillRect(0, 0, RENDER_DIM, RENDER_DIM);
+      ctx.drawImage(tint, 0, 0);
+    }
+
+    function drawStartBadge(ctx, pt, num, isActive) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, isActive ? 10 : 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = isActive ? '#d97706' : '#146c43';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 10.5px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(num), pt.x, pt.y + 0.5);
+      ctx.restore();
+    }
+
+    function drawGuideCanvas() {
+      var ctx = guideCanvas.getContext('2d');
+      ctx.clearRect(0, 0, RENDER_DIM, RENDER_DIM);
+      drawRulingGrid(ctx);
+
+      if (!glyphModel) return;
+
+      if (demoState) {
+        drawTintedNorm(ctx, 'rgba(16, 63, 55, 0.14)');
+
+        var strokes = demoState.strokes;
+        var activeIdx = demoState.activeIdx;
+        var activeFrac = demoState.activeFrac;
+
+        if (activeIdx > 0) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(20, 108, 67, 0.88)';
+          ctx.fillStyle = 'rgba(20, 108, 67, 0.88)';
+          ctx.lineWidth = GUIDE_STROKE_WIDTH;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          for (var s = 0; s < Math.min(activeIdx, strokes.length); s++) {
+            tracePartialStroke(ctx, strokes[s], 1, GUIDE_STROKE_WIDTH);
+          }
+          ctx.restore();
+        }
+
+        if (activeIdx < strokes.length) {
+          var stObj = strokes[activeIdx];
+
+          if (!stObj.isDot) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(217, 119, 6, 0.30)';
+            ctx.lineWidth = 2.5;
+            ctx.setLineDash([4, 5]);
+            ctx.lineCap = 'round';
+            tracePartialStroke(ctx, stObj, 1, 2.5);
+            ctx.restore();
+          }
+
+          ctx.save();
+          ctx.strokeStyle = 'rgba(217, 119, 6, 0.95)';
+          ctx.fillStyle = 'rgba(217, 119, 6, 0.95)';
+          ctx.lineWidth = GUIDE_STROKE_WIDTH;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          var tip = tracePartialStroke(ctx, stObj, activeFrac, GUIDE_STROKE_WIDTH);
+          ctx.restore();
+
+          for (var b = 0; b <= activeIdx; b++) {
+            drawStartBadge(ctx, strokes[b].pts[0], b + 1, b === activeIdx);
+          }
+
+          if (tip) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(tip.x, tip.y, 11, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(tip.x, tip.y, 6, 0, Math.PI * 2);
+            ctx.fillStyle = '#d97706';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+            ctx.restore();
+          }
+        } else {
+          for (var j = 0; j < strokes.length; j++) {
+            drawStartBadge(ctx, strokes[j].pts[0], j + 1, false);
+          }
+        }
+        return;
+      }
+
+      if (!guideVisible && !completed) return;
+
+      drawTintedNorm(ctx, completed ? 'rgba(61, 132, 83, 0.30)' : 'rgba(16, 63, 55, 0.22)');
+    }
+
+    function redrawInk() {
+      var ictx = inkCanvas.getContext('2d');
+      var all = activeStroke ? userStrokes.concat([activeStroke]) : userStrokes;
+      var inkColor = completed ? '#1d7a46' : '#103f37';
+      drawStrokesOnContext(ictx, all, RENDER_DIM, GUIDE_STROKE_WIDTH, inkColor);
+    }
+
+    function startStrokeDemo() {
+      if (demoState) {
+        stopDemo(false);
+        return;
+      }
+      if (!glyphModel || !glyphModel.strokes || !glyphModel.strokes.length) return;
+
+      var strokes = glyphModel.strokes;
+      var pauseMs = 220;
+      var holdEndMs = 650;
+
+      demoState = { strokes: strokes, activeIdx: 0, activeFrac: 0 };
+      demoBtn.textContent = t('demoStop');
+      stepBadge.hidden = false;
+
+      var strokeStartTs = 0;
+      var lastDisplayedIdx = -1;
+
+      function easeInOut(u) {
+        return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+      }
+
+      function tick(ts) {
+        if (!demoState) return;
+        if (!strokeStartTs) strokeStartTs = ts;
+
+        var idx = demoState.activeIdx;
+        var spd = demoSpeeds[demoSpeedIdx] || 1;
+        if (idx >= strokes.length) {
+          if (ts - strokeStartTs >= holdEndMs / spd) {
+            stopDemo(false);
+            return;
+          }
+          drawGuideCanvas();
+          demoRaf = root.requestAnimationFrame(tick);
+          return;
+        }
+
+        if (idx !== lastDisplayedIdx) {
+          lastDisplayedIdx = idx;
+          var label = fmt(t('strokeStep'), { n: idx + 1, total: strokes.length });
+          stepBadge.textContent = label;
+          statusBox.className = 'v3c-tr-status';
+          statusBox.textContent = fmt(t('promptWatching'), { n: idx + 1, total: strokes.length });
+        }
+
+        var st = strokes[idx];
+        var strokeDur = st.duration / spd;
+        var strokePause = pauseMs / spd;
+        var elapsed = ts - strokeStartTs;
+        if (elapsed <= strokeDur) {
+          demoState.activeFrac = easeInOut(Math.min(1, elapsed / strokeDur));
+        } else if (elapsed <= strokeDur + strokePause) {
+          demoState.activeFrac = 1;
+        } else {
+          demoState.activeIdx = idx + 1;
+          demoState.activeFrac = 0;
+          strokeStartTs = ts;
+        }
+
+        drawGuideCanvas();
+        demoRaf = root.requestAnimationFrame(tick);
+      }
+
+      demoRaf = root.requestAnimationFrame(tick);
+    }
+
+    /* ---------------- Auto-Evaluation on Every Stroke Lift ---------------- */
+    function runAutoCheck() {
+      if (!currentEntry || !glyphModel) return;
+      lastEval = evaluateStrokes(glyphModel, userStrokes);
+
+      var reqCov = guideVisible ? 72 : 58;
+      var reqAcc = guideVisible ? 58 : 46;
+
+      if (!lastEval.hasInk) {
+        completed = false;
+      } else if (lastEval.coverage >= reqCov && lastEval.accuracy >= reqAcc) {
+        if (!completed) {
+          completed = true;
+          var trApi = C.tracing || {};
+          safeCall(trApi.markPractised, undefined, trApi, [dirForScript(script), currentEntry.char, isMastered(currentEntry.char)]);
+        }
+      } else {
+        completed = false;
+      }
+
+      updateFeedbackAndMeters();
+      drawGuideCanvas();
+      redrawInk();
+      renderStats();
+    }
+
+    function updateFeedbackAndMeters() {
+      var cov = lastEval.coverage || 0;
+      var acc = lastEval.accuracy || 100;
+      var reqAcc = guideVisible ? 58 : 46;
+
+      covLabel.textContent = t('coverage') + ': ' + cov + '%';
+      accLabel.textContent = t('accuracy') + ': ' + (lastEval.hasInk ? (acc + '%') : '—');
+      meterFill.style.width = cov + '%';
+      meterFill.className = 'v3c-tr-meter-fill' +
+        (completed ? ' v3c-is-good' : (lastEval.hasInk && acc < reqAcc ? ' v3c-is-warn' : ''));
+      stage.classList.toggle('v3c-is-done', completed);
+
+      if (!demoState) {
+        statusBox.className = 'v3c-tr-status';
+        if (completed) {
+          statusBox.classList.add('v3c-is-good');
+          statusBox.textContent = fmt(t('promptDone'), { cov: cov, acc: acc });
+        } else if (!lastEval.hasInk) {
+          statusBox.textContent = guideVisible ? t('promptStart') : t('promptMemoryHint');
+        } else if (acc < reqAcc) {
+          statusBox.classList.add('v3c-is-warn');
+          statusBox.textContent = fmt(t('promptOffTrack'), { cov: cov, acc: acc });
+        } else {
+          statusBox.textContent = fmt(t('promptKeepGoing'), { cov: cov, acc: acc });
+        }
+      }
+
+      undoBtn.disabled = userStrokes.length === 0;
+      clearBtn.disabled = userStrokes.length === 0;
+    }
+
+    /* ---------------- Pointer Drawing Handlers ---------------- */
+    function normPoint(ev) {
+      var r = inkCanvas.getBoundingClientRect();
+      if (!r.width || !r.height) return null;
+      return {
+        x: Math.max(0.02, Math.min(0.98, (ev.clientX - r.left) / r.width)),
+        y: Math.max(0.02, Math.min(0.98, (ev.clientY - r.top) / r.height))
+      };
+    }
+
+    on(inkCanvas, 'pointerdown', function (e) {
+      if (!currentEntry || (e.button !== undefined && e.button !== 0)) return;
+      var pt = normPoint(e);
+      if (!pt) return;
+      e.preventDefault();
+      if (demoState) stopDemo(false);
+      activePointerId = e.pointerId;
+      activeStroke = [pt];
+      try { if (inkCanvas.setPointerCapture && e.pointerId !== undefined) inkCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+      redrawInk();
+    });
+
+    on(inkCanvas, 'pointermove', function (e) {
+      if (activePointerId === null || e.pointerId !== activePointerId || !activeStroke) return;
+      var pt = normPoint(e);
+      if (!pt) return;
+      e.preventDefault();
+      var prev = activeStroke[activeStroke.length - 1];
+      var dx = pt.x - prev.x, dy = pt.y - prev.y;
+      if (dx * dx + dy * dy < 0.00008) return;
+      activeStroke.push(pt);
+      redrawInk();
+    });
+
+    function finishStroke(e) {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      var pt = normPoint(e);
+      if (pt && activeStroke) {
+        var prev = activeStroke[activeStroke.length - 1];
+        if (Math.hypot(pt.x - prev.x, pt.y - prev.y) > 0.004) activeStroke.push(pt);
+      }
+      if (activeStroke && activeStroke.length) userStrokes.push(activeStroke);
+      activeStroke = null;
+      activePointerId = null;
+      try { if (inkCanvas.releasePointerCapture && e.pointerId !== undefined) inkCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+      runAutoCheck();
+    }
+
+    on(inkCanvas, 'pointerup', finishStroke);
+    on(inkCanvas, 'pointercancel', function (e) {
+      if (activePointerId === null || e.pointerId !== activePointerId) return;
+      activeStroke = null;
+      activePointerId = null;
+      redrawInk();
+    });
+
+    /* ---------------- State & UI Rendering ---------------- */
+    function resetPad() {
+      stopDemo(true);
+      userStrokes = [];
+      activeStroke = null;
+      activePointerId = null;
+      completed = false;
+      lastEval = { coverage: 0, accuracy: 100, hasInk: false };
+      glyphModel = currentEntry ? buildGlyphModel(currentEntry) : null;
+      drawGuideCanvas();
+      redrawInk();
+      updateFeedbackAndMeters();
+    }
+
+    function selectChar(ch) {
+      var entry = findEntry(ch);
+      if (!entry) return false;
+      currentChar = entry.char;
+      currentEntry = entry;
+      resetPad();
+      renderAll();
+      return true;
+    }
+
+    function renderPills() {
+      scriptPills.textContent = '';
+      [
+        ['hi', t('hindi'), getRegistry('hi').length > 0],
+        ['bn', t('bangla'), getRegistry('bn').length > 0]
+      ].forEach(function (item) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'v3c-tr-pill' + (script === item[0] ? ' v3c-is-on' : '');
+        b.textContent = item[1];
+        b.disabled = !item[2];
+        b.addEventListener('click', function () {
+          script = item[0];
+          scriptManual = true;
+          var list = getFiltered();
+          currentChar = list.length ? list[0].char : '';
+          currentEntry = findEntry(currentChar);
+          resetPad();
+          renderAll();
+        });
+        scriptPills.appendChild(b);
+      });
+
+      groupPills.textContent = '';
+      [
+        ['all', t('all')],
+        ['vowel', t('vowels')],
+        ['consonant', t('consonants')],
+        ['conjunct', t('conjuncts')]
+      ].forEach(function (g) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'v3c-tr-pill' + (groupFilter === g[0] ? ' v3c-is-on' : '');
+        b.textContent = g[1];
+        b.addEventListener('click', function () {
+          groupFilter = g[0];
+          var list = getFiltered();
+          if (!list.some(function (x) { return x.char === currentChar; })) {
+            currentChar = list.length ? list[0].char : '';
+            currentEntry = findEntry(currentChar);
+            resetPad();
+          }
+          renderAll();
+        });
+        groupPills.appendChild(b);
+      });
+    }
+
+    function renderStrip() {
+      strip.textContent = '';
+      var list = getFiltered();
+      for (var i = 0; i < list.length; i++) {
+        (function (entry) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'v3c-tr-char' +
+            (entry.char === currentChar ? ' v3c-is-on' : '') +
+            (isMastered(entry.char) ? ' v3c-is-mastered' : '');
+          b.setAttribute('lang', script);
+          b.textContent = entry.char;
+          b.title = entry.char + ' (' + entry.pron + ')';
+          b.addEventListener('click', function () { selectChar(entry.char); });
+          strip.appendChild(b);
+        })(list[i]);
+      }
+    }
+
+    function renderStats() {
+      var list = getEntries();
+      var trApi = C.tracing || {};
+      var stats = safeCall(trApi.getStats, { masteredCount: 0, practisedCount: 0 }, trApi, [dirForScript(script)]) || {};
+      var mastered = typeof stats.masteredCount === 'number' ? stats.masteredCount : 0;
+      var practised = typeof stats.practisedCount === 'number' ? stats.practisedCount : 0;
+      statsEl.textContent = t('statsMastered') + ': ' + mastered + ' / ' + list.length +
+        ' · ' + t('statsPractised') + ': ' + practised;
+    }
+
+    function renderAll() {
+      if (destroyed) return;
+      uiLang = getUiLanguage();
+
+      if (!currentEntry || currentEntry.script !== script) {
+        currentEntry = findEntry(currentChar);
+      }
+      if (!currentEntry) {
+        var list0 = getFiltered();
+        if (list0.length) {
+          currentEntry = list0[0];
+          currentChar = currentEntry.char;
+          glyphModel = buildGlyphModel(currentEntry);
+        }
+      }
+
+      titleEl.textContent = script === 'bn' ? t('titleBn') : t('titleHi');
+      subEl.textContent = t('subtitle');
+      padLabel.textContent = t('stageTitle');
+      helpP.textContent = t('stageHelp');
+
+      demoBtn.textContent = demoState ? t('demoStop') : t('demo');
+      speedBtn.textContent = demoSpeeds[demoSpeedIdx] + '×';
+      speedBtn.title = t('speedTitle');
+      undoBtn.textContent = t('undo');
+      clearBtn.textContent = t('clear');
+      guideBtn.textContent = guideVisible ? t('hideGuide') : t('showGuide');
+      listenBtn.textContent = t('listen');
+      prevBtn.textContent = t('previous');
+      nextBtn.textContent = t('next');
+
+      renderPills();
+      renderStrip();
+
+      var list = getFiltered();
+      var idx = -1;
+      for (var i = 0; i < list.length; i++) if (list[i].char === currentChar) { idx = i; break; }
+      padCounter.textContent = list.length ? ((idx + 1) + ' / ' + list.length) : '0 / 0';
+      prevBtn.disabled = !list.length || idx <= 0;
+      nextBtn.disabled = !list.length || idx >= list.length - 1;
+
+      if (currentEntry) {
+        glyphBox.textContent = currentEntry.char;
+        glyphBox.setAttribute('lang', script);
+        charTitle.textContent = currentEntry.char;
+        charPron.textContent = t('pronunciation') + ': ' + currentEntry.pron;
+        peerLbl.textContent = script === 'bn' ? t('peerHi') : t('peerBn');
+        peerVal.textContent = currentEntry.peer || '—';
+        matraLbl.textContent = t('matraLabel');
+        matraVal.textContent = matraLabel(currentEntry.matraType);
+        tipTitle.textContent = t('tipLabel');
+        tipBody.textContent = (currentEntry.tip && (currentEntry.tip[uiLang] || currentEntry.tip.en)) || '';
+
+        var bm = isBookmarked(currentEntry.char);
+        bookmarkBtn.textContent = bm ? t('bookmarked') : t('bookmark');
+        bookmarkBtn.className = 'v3c-tr-btn' + (bm ? ' v3c-tr-btn-amber' : '');
+        bookmarkBtn.disabled = false;
+
+        var mast = isMastered(currentEntry.char);
+        masterBtn.textContent = mast ? t('masteredDone') : t('mastered');
+        masterBtn.className = 'v3c-tr-btn' + (mast ? ' v3c-tr-btn-green' : '');
+        masterBtn.disabled = false;
+        listenBtn.disabled = false;
+      } else {
+        glyphBox.textContent = '—';
+        charTitle.textContent = t('noCharacters');
+        charPron.textContent = '';
+        peerVal.textContent = '—';
+        matraVal.textContent = '—';
+        tipBody.textContent = '';
+        bookmarkBtn.disabled = true;
+        masterBtn.disabled = true;
+        listenBtn.disabled = true;
+      }
+
+      if (!glyphModel && currentEntry) {
+        glyphModel = buildGlyphModel(currentEntry);
+      }
+      drawGuideCanvas();
+      redrawInk();
+      updateFeedbackAndMeters();
+      renderStats();
+    }
+
+    /* ---------------- Control Bindings ---------------- */
+    on(demoBtn, 'click', startStrokeDemo);
+
+    on(speedBtn, 'click', function () {
+      demoSpeedIdx = (demoSpeedIdx + 1) % demoSpeeds.length;
+      speedBtn.textContent = demoSpeeds[demoSpeedIdx] + '×';
+    });
+
+    on(undoBtn, 'click', function () {
+      if (!userStrokes.length) return;
+      userStrokes.pop();
+      runAutoCheck();
+    });
+
+    on(clearBtn, 'click', resetPad);
+
+    on(guideBtn, 'click', function () {
+      guideVisible = !guideVisible;
+      guideBtn.textContent = guideVisible ? t('hideGuide') : t('showGuide');
+      drawGuideCanvas();
+      updateFeedbackAndMeters();
+    });
+
+    on(listenBtn, 'click', function () {
+      if (!currentEntry) return;
+      safeCall(getBridge().speak, undefined, getBridge(), [currentEntry.char, script]);
+    });
+
+    on(bookmarkBtn, 'click', function () {
+      if (!currentEntry || !C.bookmarks || typeof C.bookmarks.toggle !== 'function') return;
+      var dir = dirForScript(script);
+      safeCall(C.bookmarks.toggle, undefined, C.bookmarks, [dir, {
+        id: 'trace:' + script + ':' + currentEntry.char,
+        type: 'letter',
+        title: currentEntry.char + (currentEntry.peer ? '  ⇄  ' + currentEntry.peer : ''),
+        subtitle: currentEntry.pron || '',
+        hi: script === 'hi' ? currentEntry.char : (currentEntry.peer || ''),
+        bn: script === 'bn' ? currentEntry.char : (currentEntry.peer || ''),
+        pron: currentEntry.pron || '',
+        audioText: currentEntry.char,
+        audioLang: script,
+        sourceRef: { tabId: 'tracing' }
+      }]);
+      renderAll();
+    });
+
+    on(masterBtn, 'click', function () {
+      if (!currentEntry || !C.tracing || typeof C.tracing.markPractised !== 'function') return;
+      var nextVal = !isMastered(currentEntry.char);
+      safeCall(C.tracing.markPractised, undefined, C.tracing, [dirForScript(script), currentEntry.char, nextVal]);
+      renderAll();
+    });
+
+    function stepChar(delta) {
+      var list = getFiltered();
+      if (!list.length) return;
+      var idx = 0;
+      for (var i = 0; i < list.length; i++) if (list[i].char === currentChar) { idx = i; break; }
+      var nextIdx = Math.max(0, Math.min(list.length - 1, idx + delta));
+      selectChar(list[nextIdx].char);
+    }
+
+    on(prevBtn, 'click', function () { stepChar(-1); });
+    on(nextBtn, 'click', function () { stepChar(1); });
+
+    if (typeof getBridge().onStateChange === 'function') {
+      unsubscribeState = safeCall(getBridge().onStateChange, null, getBridge(), [function () {
+        if (destroyed) return;
+        if (!scriptManual) {
+          var nextSc = getDirectionScript();
+          if (nextSc !== script && getRegistry(nextSc).length) {
+            script = nextSc;
+            var list = getFiltered();
+            currentChar = list.length ? list[0].char : '';
+            currentEntry = findEntry(currentChar);
+            resetPad();
+          }
+        }
+        renderAll();
+      }]);
+    }
+
+    if (!getEntries().length && script === 'bn') script = 'hi';
+    var initList = getFiltered();
+    if (!currentChar || !findEntry(currentChar)) {
+      currentChar = initList.length ? initList[0].char : '';
+    }
+    currentEntry = findEntry(currentChar);
+    resetPad();
+    renderAll();
+
+    return {
+      element: host,
+      getScript: function () { return script; },
+      getCharacter: function () { return currentEntry ? currentEntry.char : null; },
+      setCharacter: selectChar,
+      setScript: function (sc) {
+        if (sc !== 'hi' && sc !== 'bn') return false;
+        script = sc; scriptManual = true;
+        var list = getFiltered();
+        currentChar = list.length ? list[0].char : '';
+        currentEntry = findEntry(currentChar);
+        resetPad(); renderAll(); return true;
+      },
+      playStrokes: startStrokeDemo,
+      clear: resetPad,
+      refresh: renderAll,
+      destroy: function () {
+        if (destroyed) return;
+        destroyed = true;
+        stopDemo(true);
+        if (typeof unsubscribeState === 'function') safeCall(unsubscribeState);
+        listeners.forEach(function (l) { l[0].removeEventListener(l[1], l[2], l[3]); });
+        listeners = [];
+        if (host.parentNode) host.parentNode.removeChild(host);
+      }
+    };
+  }
+
+  C.TracingUI = {
+    version: '3.5.0-c3a-stroke-matched',
+    mount: mount,
+    prefersReducedMotion: prefersReducedMotion
+  };
+
+  /* =======================================================================
+   * SECTION B — HINDI DEVANAGARI REGISTRY + REAL HANDWRITING STROKES (52)
+   * ======================================================================= */
+  var BAR = [[4, 0], [96, 0]];
+  var GAP_R = [[54, 0], [96, 0]];
+
+  function tipFor(matraType, enNote) {
+    var hiBase = matraType === 'gap'
+      ? 'पहले मुख्य अक्षर और खड़ी पाई बनाएं, और सबसे अंत में ऊपरी गोल हिस्से के ऊपर खाली जगह छोड़कर शिरोरेखा खींचें।'
+      : 'पहले बाएँ से दाएँ मुख्य अक्षर और खड़ी पाई बनाएं, और सबसे अंत में ऊपर की शिरोरेखा खींचें।';
+    var bnBase = matraType === 'gap'
+      ? 'প্রথমে মূল বর্ণ ও খাড়া দাগ আঁকুন, এবং শেষে উপরের গোলাকার অংশের ওপর ফাঁকা রেখে শিরোরেখা টানুন।'
+      : 'প্রথমে বাঁ থেকে ডানে মূল বর্ণ ও খাড়া দাগ আঁকুন, এবং সবার শেষে উপরের শিরোরেখা টানুন।';
+    return { en: enNote, hi: hiBase, bn: bnBase };
+  }
+
+  function H(ch, group, pron, peer, matraType, strokes, enNote) {
+    return {
+      char: ch,
+      script: 'hi',
+      group: group,
+      pron: pron,
+      peer: peer,
+      matraType: matraType,
+      strokes: strokes,
+      tip: tipFor(matraType, enNote)
+    };
+  }
+
+  var HI_DATA = [
+    /* 13 Vowels */
+    H('अ', 'vowel', 'a', 'অ', 'full', [
+      [[16, 22], [32, 10], [46, 22], [40, 44], [24, 50], [46, 56], [48, 80], [30, 92], [10, 78]],
+      [[42, 50], [78, 50]],
+      [[78, 4], [78, 96]],
+      BAR
+    ], 'Draw the left "3"-curve, join the short middle connector to the right vertical stem, then finish with the top shirorekha.'),
+
+    H('आ', 'vowel', 'aa', 'আ', 'full', [
+      [[10, 22], [24, 10], [38, 22], [34, 44], [20, 50], [38, 56], [40, 80], [24, 92], [8, 78]],
+      [[35, 50], [64, 50]],
+      [[64, 4], [64, 96]],
+      [[86, 4], [86, 96]],
+      BAR
+    ], 'Write अ first, add the second vertical stem on the right, and draw the shirorekha across the stems last.'),
+
+    H('इ', 'vowel', 'i', 'ই', 'full', [
+      [[52, 2], [52, 18]],
+      [[52, 18], [24, 22], [18, 40], [42, 48], [74, 56], [70, 76], [42, 84], [18, 74], [32, 68], [66, 96]],
+      BAR
+    ], 'Start with the tiny top neck, trace the S-curve down into a bottom loop and tail, then draw the top bar last.'),
+
+    H('ई', 'vowel', 'ii', 'ঈ', 'full', [
+      [[52, 2], [52, 18]],
+      [[52, 18], [24, 22], [18, 40], [42, 48], [74, 56], [70, 76], [42, 84], [18, 74], [32, 68], [66, 96]],
+      BAR,
+      [[54, -2], [40, -20], [54, -40], [74, -34]]
+    ], 'Write इ with its shirorekha, then add the curved top crest rising above the headline.'),
+
+    H('उ', 'vowel', 'u', 'উ', 'full', [
+      [[18, 22], [46, 10], [68, 24], [60, 44], [36, 52], [72, 58], [76, 80], [48, 94], [14, 82]],
+      BAR
+    ], 'Trace the open "3"-shaped double curve cleanly from top to bottom, then draw the top bar last.'),
+
+    H('ऊ', 'vowel', 'uu', 'ঊ', 'full', [
+      [[14, 22], [36, 10], [54, 24], [46, 44], [26, 52], [56, 58], [58, 82], [34, 94], [10, 82]],
+      [[52, 50], [78, 42], [92, 62], [84, 84]],
+      BAR
+    ], 'Trace उ first, add the curving tail from the middle to the right, then draw the top bar last.'),
+
+    H('ऋ', 'vowel', 'ri', 'ঋ', 'full', [
+      [[50, 4], [50, 96]],
+      [[14, 26], [50, 50], [14, 84]],
+      [[50, 44], [78, 24], [86, 44], [68, 54], [84, 72], [72, 94], [56, 88]],
+      BAR
+    ], 'Draw the vertical stem and left angled arms, then the curved right hook, and finish with the shirorekha.'),
+
+    H('ए', 'vowel', 'e', 'এ', 'full', [
+      [[26, 4], [26, 52], [54, 88]],
+      [[74, 4], [74, 48], [46, 56]],
+      BAR
+    ], 'Draw the left bent leg downward, add the short right hook, and connect them with the shirorekha last.'),
+
+    H('ऐ', 'vowel', 'ai', 'ঐ', 'full', [
+      [[24, 4], [24, 52], [52, 88]],
+      [[74, 4], [74, 48], [46, 56]],
+      BAR,
+      [[74, -2], [52, -24], [34, -42]]
+    ], 'Write ए with its shirorekha, then add the diagonal top matra flag rising above the line.'),
+
+    H('ओ', 'vowel', 'o', 'ও', 'full', [
+      [[10, 22], [24, 10], [38, 22], [34, 44], [20, 50], [38, 56], [40, 80], [24, 92], [8, 78]],
+      [[35, 50], [64, 50]],
+      [[64, 4], [64, 96]],
+      [[86, 4], [86, 96]],
+      BAR,
+      [[86, -2], [62, -24], [42, -42]]
+    ], 'Write आ with its shirorekha, then add the rising diagonal matra above the second vertical stem.'),
+
+    H('औ', 'vowel', 'au', 'ঔ', 'full', [
+      [[10, 22], [24, 10], [38, 22], [34, 44], [20, 50], [38, 56], [40, 80], [24, 92], [8, 78]],
+      [[35, 50], [64, 50]],
+      [[64, 4], [64, 96]],
+      [[86, 4], [86, 96]],
+      BAR,
+      [[86, -2], [68, -26], [52, -42]],
+      [[86, -2], [50, -22], [28, -40]]
+    ], 'Write आ with its shirorekha, then draw both rising diagonal matras from the top of the second stem.'),
+
+    H('अं', 'vowel', 'am', 'অং', 'full', [
+      [[16, 22], [32, 10], [46, 22], [40, 44], [24, 50], [46, 56], [48, 80], [30, 92], [10, 78]],
+      [[42, 50], [78, 50]],
+      [[78, 4], [78, 96]],
+      BAR,
+      [[72, -30], [78, -24], [72, -18], [66, -24], [72, -30]]
+    ], 'Write अ with its top headline, then place the anusvara dot directly above the stem.'),
+
+    H('अः', 'vowel', 'ah', 'অঃ', 'full', [
+      [[10, 22], [24, 10], [36, 22], [32, 44], [18, 50], [36, 56], [38, 80], [22, 92], [8, 78]],
+      [[34, 50], [64, 50]],
+      [[64, 4], [64, 96]],
+      [[4, 0], [78, 0]],
+      [[90, 30], [95, 35], [90, 40], [85, 35], [90, 30]],
+      [[90, 68], [95, 73], [90, 78], [85, 73], [90, 68]]
+    ], 'Write अ with its top headline, then place the two vertical visarga dots to the right.'),
+
+    /* 35 Consonants */
+    H('क', 'consonant', 'ka', 'ক', 'full', [
+      [[52, 4], [52, 96]],
+      [[52, 46], [34, 26], [12, 40], [14, 68], [36, 70], [54, 48], [78, 34], [90, 52], [82, 76], [66, 76]],
+      BAR
+    ], 'Draw the center vertical stem first, loop around the left side and sweep to the right open hook, then add the headline last.'),
+
+    H('ख', 'consonant', 'kha', 'খ', 'full', [
+      [[22, 4], [34, 28], [14, 50], [32, 78], [62, 84], [82, 70]],
+      [[82, 4], [82, 96]],
+      [[82, 42], [56, 36], [46, 54], [62, 68], [82, 60]],
+      BAR
+    ], 'Draw the curved left body sweeping into the right vertical stem, add the inner belly loop, and finish with the headline.'),
+
+    H('ग', 'consonant', 'ga', 'গ', 'full', [
+      [[32, 4], [32, 68], [14, 64], [18, 48], [34, 54]],
+      [[74, 4], [74, 96]],
+      BAR
+    ], 'Draw the left hooked drop first, then the tall right vertical stem, and finish with the top bar last.'),
+
+    H('घ', 'consonant', 'gha', 'ঘ', 'full', [
+      [[34, 14], [14, 28], [18, 48], [44, 50], [16, 62], [24, 82], [56, 82], [78, 66]],
+      [[78, 4], [78, 96]],
+      BAR
+    ], 'Trace the double left curve connecting into the right vertical stem, then finish with the shirorekha.'),
+
+    H('ङ', 'consonant', 'nga', 'ঙ', 'full', [
+      [[48, 2], [48, 18]],
+      [[48, 18], [22, 22], [18, 42], [46, 50], [68, 62], [60, 86], [32, 92], [14, 78]],
+      [[86, 46], [92, 51], [86, 56], [80, 51], [86, 46]],
+      [[4, 0], [84, 0]]
+    ], 'Trace the short neck and S-body like ड, add the dot to the right side, and draw the headline last.'),
+
+    H('च', 'consonant', 'cha', 'চ', 'full', [
+      [[10, 40], [46, 40], [30, 60], [36, 80], [62, 80], [78, 64]],
+      [[78, 4], [78, 96]],
+      BAR
+    ], 'Draw the short horizontal bar into the lower bowl meeting the right vertical stem, then add the headline.'),
+
+    H('छ', 'consonant', 'chha', 'ছ', 'full', [
+      [[36, 14], [14, 28], [20, 48], [42, 50], [16, 64], [28, 88], [66, 86], [82, 66], [74, 46], [56, 52], [60, 72]],
+      [[64, 4], [64, 48]],
+      BAR
+    ], 'Draw the double-curved bowl ending in a tight inner curl with a tiny top stem, then draw the headline.'),
+
+    H('ज', 'consonant', 'ja', 'জ', 'full', [
+      [[14, 48], [18, 74], [38, 84], [56, 72], [54, 48]],
+      [[46, 46], [80, 46]],
+      [[80, 4], [80, 96]],
+      BAR
+    ], 'Draw the U-shaped left bowl, connect a short bar to the right vertical stem, and finish with the headline.'),
+
+    H('झ', 'consonant', 'jha', 'ঝ', 'full', [
+      [[38, 4], [38, 18], [18, 24], [14, 40], [34, 48], [52, 58], [46, 78], [22, 82], [14, 70], [44, 92]],
+      [[48, 52], [80, 52]],
+      [[80, 4], [80, 96]],
+      BAR
+    ], 'Write the इ-like left body, add the middle connector and right vertical stem, then finish with the headline.'),
+
+    H('ञ', 'consonant', 'nya', 'ঞ', 'full', [
+      [[18, 32], [42, 26], [52, 48], [44, 72], [16, 74]],
+      [[52, 50], [80, 50]],
+      [[80, 4], [80, 96]],
+      BAR
+    ], 'Draw the sideways C-curve opening left, connect the horizontal bar to the right stem, then add the headline.'),
+
+    H('ट', 'consonant', 'ṭa', 'ট', 'full', [
+      [[54, 2], [54, 24]],
+      [[54, 24], [24, 34], [16, 62], [34, 88], [72, 92], [86, 80]],
+      BAR
+    ], 'Draw the short top neck, sweep down into the wide C-shaped belly, and finish with the headline.'),
+
+    H('ठ', 'consonant', 'ṭha', 'ঠ', 'full', [
+      [[50, 2], [50, 24]],
+      [[50, 24], [20, 38], [18, 70], [48, 92], [82, 74], [80, 38], [50, 24]],
+      BAR
+    ], 'Draw the short top neck, trace the closed circular loop cleanly, and add the top bar last.'),
+
+    H('ड', 'consonant', 'ḍa', 'ড', 'full', [
+      [[54, 2], [54, 18]],
+      [[54, 18], [24, 24], [20, 44], [52, 52], [78, 64], [70, 88], [36, 92], [16, 78]],
+      BAR
+    ], 'Draw the short neck and smooth S-shaped curve from top to bottom, then finish with the headline.'),
+
+    H('ढ', 'consonant', 'ḍha', 'ঢ', 'full', [
+      [[54, 2], [54, 22]],
+      [[54, 22], [22, 34], [16, 64], [36, 90], [72, 90], [82, 72], [66, 60], [54, 72], [64, 84]],
+      BAR
+    ], 'Trace like ट, curling the bottom tip neatly inward into a small closed spiral, then draw the headline.'),
+
+    H('ण', 'consonant', 'ṇa', 'ণ', 'full', [
+      [[16, 4], [16, 58], [34, 76], [54, 58], [54, 4]],
+      [[80, 4], [80, 96]],
+      BAR
+    ], 'Draw the U-shaped left cup first, then the straight vertical stem on the right, and add the headline last.'),
+
+    H('त', 'consonant', 'ta', 'ত', 'full', [
+      [[78, 4], [78, 96]],
+      [[78, 44], [42, 42], [20, 58], [24, 88]],
+      BAR
+    ], 'Draw the right vertical stem, add the curved left leg branching from the stem, then draw the headline last.'),
+
+    H('थ', 'consonant', 'tha', 'থ', 'gap', [
+      [[28, 28], [16, 18], [28, 10], [40, 22], [32, 42], [18, 58], [32, 78], [60, 78], [78, 62]],
+      [[78, 4], [78, 96]],
+      GAP_R
+    ], 'Start with the small top-left loop sweeping into the right stem; leave a gap over the loop in the top headline.'),
+
+    H('द', 'consonant', 'da', 'দ', 'full', [
+      [[54, 2], [54, 22]],
+      [[54, 22], [22, 32], [16, 60], [38, 80], [68, 74], [66, 58], [50, 62], [72, 96]],
+      BAR
+    ], 'Draw the short neck and C-body like ट, curling the bottom into a small downward tail, then add the headline.'),
+
+    H('ध', 'consonant', 'dha', 'ধ', 'gap', [
+      [[26, 24], [14, 14], [26, 8], [36, 20], [16, 42], [38, 52], [18, 68], [36, 84], [64, 80], [78, 62]],
+      [[78, 4], [78, 96]],
+      GAP_R
+    ], 'Start with the small top-left loop, trace the double curve into the right stem, and keep a gap over the loop in the headline.'),
+
+    H('न', 'consonant', 'na', 'ন', 'full', [
+      [[78, 42], [22, 42], [14, 56], [26, 68], [34, 54], [24, 42]],
+      [[78, 4], [78, 96]],
+      BAR
+    ], 'Draw the horizontal arm with its small hanging loop on the left, add the right vertical stem, then draw the headline.'),
+
+    H('प', 'consonant', 'pa', 'প', 'full', [
+      [[22, 4], [22, 56], [42, 72], [78, 58]],
+      [[78, 4], [78, 96]],
+      BAR
+    ], 'Draw the curved U-corner joining the right vertical stem cleanly, then finish with the shirorekha.'),
+
+    H('फ', 'consonant', 'pha', 'ফ', 'full', [
+      [[16, 4], [16, 54], [34, 68], [54, 54]],
+      [[54, 4], [54, 96]],
+      [[54, 44], [78, 34], [90, 54], [84, 82]],
+      BAR
+    ], 'Write प first, then sweep out the right-side downward hook from the stem, and draw the headline last.'),
+
+    H('ब', 'consonant', 'ba', 'ব', 'full', [
+      [[78, 4], [78, 96]],
+      [[78, 32], [44, 24], [16, 46], [20, 76], [52, 82], [78, 66]],
+      [[32, 38], [64, 70]],
+      BAR
+    ], 'Draw the vertical stem, the rounded left belly, and the diagonal slash inside the belly, then add the headline.'),
+
+    H('भ', 'consonant', 'bha', 'ভ', 'gap', [
+      [[28, 24], [16, 14], [28, 8], [38, 20], [38, 76], [20, 76], [18, 58], [78, 58]],
+      [[78, 4], [78, 96]],
+      GAP_R
+    ], 'Start with the top-left loop dropping down into a cross-loop to the right stem; leave a gap over the top-left loop in the headline.'),
+
+    H('म', 'consonant', 'ma', 'ম', 'full', [
+      [[34, 4], [34, 76], [16, 74], [18, 56], [78, 56]],
+      [[78, 4], [78, 96]],
+      BAR
+    ], 'Drop down on the left, make the small bottom-left loop across to the right vertical stem, then add the headline.'),
+
+    H('य', 'consonant', 'ya', 'য', 'full', [
+      [[26, 6], [40, 28], [18, 52], [26, 76], [56, 78], [78, 62]],
+      [[78, 4], [78, 96]],
+      BAR
+    ], 'Trace the curved top-left scoop down and across into the right vertical stem, then draw the headline.'),
+
+    H('र', 'consonant', 'ra', 'র', 'full', [
+      [[44, 6], [66, 28], [46, 52], [22, 52], [74, 94]],
+      BAR
+    ], 'Trace the upper curve down into a slight inward bend and diagonal foot, then add the headline last.'),
+
+    H('ल', 'consonant', 'la', 'ল', 'full', [
+      [[28, 88], [14, 62], [26, 38], [48, 46], [52, 62], [58, 40], [80, 46]],
+      [[80, 4], [80, 96]],
+      BAR
+    ], 'Draw the double-arch wave from left to right meeting the vertical stem, then finish with the headline.'),
+
+    H('व', 'consonant', 'va', 'ব', 'full', [
+      [[78, 4], [78, 96]],
+      [[78, 32], [44, 24], [16, 46], [20, 76], [52, 82], [78, 66]],
+      BAR
+    ], 'Draw the vertical stem and closed left belly touching it (like ब without the inner slash), then draw the headline.'),
+
+    H('श', 'consonant', 'sha', 'শ', 'gap', [
+      [[32, 26], [20, 16], [34, 10], [48, 24], [44, 50], [18, 56], [54, 88]],
+      [[80, 4], [80, 96]],
+      [[58, 0], [96, 0]]
+    ], 'Start with the top-left loop sweeping down to a diagonal foot, add the right vertical stem, and keep a gap over the loop.'),
+
+    H('ष', 'consonant', 'ṣha', 'ষ', 'full', [
+      [[20, 4], [20, 56], [42, 72], [78, 58]],
+      [[24, 26], [74, 64]],
+      [[78, 4], [78, 96]],
+      BAR
+    ], 'Write प first, add the diagonal slash inside the cup from top-left to bottom-right, then draw the headline.'),
+
+    H('स', 'consonant', 'sa', 'স', 'full', [
+      [[28, 6], [46, 28], [28, 50], [14, 50], [50, 90]],
+      [[40, 52], [80, 52]],
+      [[80, 4], [80, 96]],
+      BAR
+    ], 'Write र-shape on the left, connect the middle bar to the right vertical stem, then finish with the headline.'),
+
+    H('ह', 'consonant', 'ha', 'হ', 'full', [
+      [[54, 2], [54, 18]],
+      [[54, 18], [28, 24], [24, 42], [56, 48], [74, 60]],
+      [[64, 54], [28, 56], [22, 78], [54, 94], [78, 88]],
+      BAR
+    ], 'Draw the short neck, upper S-curve, and lower sweeping C-tail underneath, then add the headline last.'),
+
+    H('ड़', 'consonant', 'ṛa', 'ড়', 'full', [
+      [[54, 2], [54, 16]],
+      [[54, 16], [24, 22], [20, 38], [52, 46], [76, 56], [68, 74], [36, 78], [16, 66]],
+      BAR,
+      [[48, 88], [54, 93], [48, 98], [42, 93], [48, 88]]
+    ], 'Write ड completely with its shirorekha, then add the nukta dot centered directly below the curve.'),
+
+    H('ढ़', 'consonant', 'ṛha', 'ঢ়', 'full', [
+      [[54, 2], [54, 18]],
+      [[54, 18], [22, 28], [16, 54], [36, 76], [70, 76], [78, 60], [64, 50], [52, 60], [62, 70]],
+      BAR,
+      [[48, 88], [54, 93], [48, 98], [42, 93], [48, 88]]
+    ], 'Write ढ completely with its shirorekha, then add the nukta dot centered directly below the curve.'),
+
+    /* 4 Conjuncts */
+    H('क्ष', 'conjunct', 'ksha', 'ক্ষ', 'gap', [
+      [[34, 26], [20, 16], [34, 10], [44, 24], [26, 44], [58, 48], [22, 60], [26, 80], [52, 82], [46, 96]],
+      [[54, 50], [82, 50]],
+      [[82, 4], [82, 96]],
+      [[58, 0], [96, 0]]
+    ], 'Draw the left top loop and looped S-body, join the right vertical stem, and leave a gap over the top-left loop.'),
+
+    H('त्र', 'conjunct', 'tra', 'ত্র', 'full', [
+      [[74, 4], [74, 96]],
+      [[22, 32], [52, 32], [74, 48]],
+      [[74, 48], [46, 68], [22, 90]],
+      BAR
+    ], 'Draw the vertical stem and the two angled left arms branching from its middle, then add the shirorekha.'),
+
+    H('ज्ञ', 'conjunct', 'gya', 'জ্ঞ', 'full', [
+      [[80, 4], [80, 96]],
+      [[80, 42], [24, 42], [44, 48], [50, 66], [32, 78], [16, 68], [54, 94]],
+      BAR
+    ], 'Draw the right vertical stem, then the horizontal arm curling down into the looped lower tail, and add the headline.'),
+
+    H('श्र', 'conjunct', 'shra', 'শ্র', 'gap', [
+      [[30, 28], [16, 18], [30, 12], [42, 26], [32, 46], [78, 48]],
+      [[48, 50], [20, 88]],
+      [[78, 4], [78, 96]],
+      [[56, 0], [96, 0]]
+    ], 'Draw the top-left loop sweeping into the right stem, add the diagonal lower stroke, and keep a gap over the left loop.')
+  ];
+
+  /* =======================================================================
+   * SECTION C — AUTHENTIC BANGLA HANDWRITING STROKE PATHS (ALL 52 ENTRIES)
+   * ======================================================================= */
+  var BM_FULL = [[4, 0], [96, 0]];
+  var BM_HALF = [[46, 0], [94, 0]];
+  var BN_STROKES = {
+    'অ': [BM_FULL, [[38, 34], [24, 24], [38, 16], [48, 32], [38, 54], [14, 58], [28, 86], [62, 86], [78, 44]], [[78, 4], [78, 96]]],
+    'আ': [BM_FULL, [[28, 34], [16, 24], [28, 16], [36, 32], [28, 54], [10, 58], [22, 86], [50, 86], [64, 44]], [[64, 4], [64, 96]], [[86, 4], [86, 96]]],
+    'ই': [BM_FULL, [[42, 24], [30, 16], [44, 10], [60, 24], [48, 46], [24, 46], [24, 66], [70, 94]], [[54, -2], [42, -22], [62, -38], [80, -28]]],
+    'ঈ': [BM_FULL, [[38, 24], [26, 16], [40, 10], [56, 26], [44, 48], [22, 54], [34, 80], [68, 88], [80, 62]], [[52, -2], [40, -22], [60, -38], [78, -28]]],
+    'উ': [BM_FULL, [[36, 4], [36, 56], [56, 48], [62, 74], [36, 90], [16, 72]], [[50, -2], [42, -22], [66, -38], [82, -26]]],
+    'ঊ': [BM_FULL, [[32, 4], [32, 54], [52, 46], [58, 72], [32, 88], [14, 72]], [[54, 62], [78, 54], [88, 78], [76, 94]], [[48, -2], [40, -22], [64, -38], [80, -26]]],
+    'ঋ': [BM_HALF, [[28, 14], [14, 40], [34, 54], [20, 80], [46, 90]], [[54, 10], [54, 92]], [[54, 44], [82, 22], [88, 54], [64, 84]]],
+    'এ': [[[32, 26], [22, 16], [34, 8], [46, 22], [38, 66], [56, 90], [84, 84], [80, 14]]],
+    'ঐ': [[[30, 26], [20, 16], [32, 8], [44, 22], [36, 66], [54, 90], [82, 84], [78, 14]], [[60, 8], [46, -18], [66, -38], [84, -26]]],
+    'ও': [[[46, 22], [34, 12], [50, 8], [62, 24], [46, 48], [66, 62], [58, 88], [26, 86], [14, 52], [28, 22]]],
+    'ঔ': [[[42, 22], [30, 12], [46, 8], [58, 24], [42, 48], [62, 62], [54, 88], [24, 86], [12, 52], [26, 22]], [[68, 12], [58, -16], [76, -38], [90, -24]]],
+    'ক': [BM_FULL, [[54, 4], [18, 48], [54, 92]], [[54, 4], [54, 94]], [[54, 34], [84, 34], [88, 60], [72, 66]]],
+    'খ': [BM_HALF, [[30, 24], [18, 14], [34, 8], [44, 26], [18, 52], [50, 88], [76, 56]], [[78, 4], [78, 96]]],
+    'গ': [BM_HALF, [[22, 34], [14, 18], [32, 10], [42, 30], [22, 56], [52, 86]], [[76, 4], [76, 96]]],
+    'ঘ': [BM_FULL, [[24, 16], [14, 42], [40, 48], [18, 72], [54, 86], [78, 62]], [[78, 4], [78, 96]]],
+    'ঙ': [[[42, 22], [28, 12], [44, 8], [56, 26], [34, 52], [68, 66], [58, 90], [22, 86], [14, 56]]],
+    'চ': [BM_FULL, [[26, 4], [26, 84], [58, 86], [76, 62], [60, 42], [26, 48]]],
+    'ছ': [BM_FULL, [[22, 4], [22, 74], [46, 74], [54, 52], [22, 46]], [[54, 44], [82, 44], [76, 76], [50, 92]]],
+    'জ': [BM_FULL, [[34, 4], [34, 56], [58, 44], [62, 76], [34, 90], [14, 68]], [[56, 36], [86, 36], [86, 78]]],
+    'ঝ': [BM_FULL, [[42, 4], [14, 48], [44, 90]], [[44, 4], [44, 92]], [[44, 38], [74, 38], [86, 20], [82, 82]]],
+    'ঞ': [[[38, 22], [26, 12], [42, 8], [52, 26], [32, 52], [56, 64], [46, 88], [16, 78]], [[58, 36], [84, 34], [80, 74], [62, 84]]],
+    'ট': [BM_FULL, [[36, 4], [36, 74], [62, 88], [78, 64], [60, 44], [36, 50]], [[54, -2], [42, -22], [64, -38], [80, -28]]],
+    'ঠ': [BM_FULL, [[54, 4], [22, 34], [20, 74], [52, 92], [80, 72], [74, 34], [46, 28]], [[52, -2], [42, -22], [64, -38], [80, -28]]],
+    'ড': [BM_FULL, [[38, 4], [38, 56], [62, 46], [66, 76], [38, 92], [16, 72]]],
+    'ঢ': [BM_FULL, [[36, 4], [36, 78], [62, 88], [78, 66], [64, 52], [54, 66]]],
+    'ণ': [BM_HALF, [[28, 36], [16, 26], [28, 16], [42, 32], [30, 56], [56, 74], [76, 54]], [[78, 4], [78, 96]]],
+    'ত': [BM_FULL, [[46, 28], [34, 18], [50, 12], [66, 28], [64, 62], [38, 86], [14, 68]]],
+    'থ': [BM_HALF, [[30, 24], [16, 14], [32, 8], [44, 24], [20, 48], [48, 86], [76, 56]], [[78, 4], [78, 96]]],
+    'দ': [BM_FULL, [[30, 4], [30, 58], [66, 42], [74, 92]]],
+    'ধ': [BM_HALF, [[54, 10], [18, 44], [54, 88], [76, 62]], [[78, 4], [78, 96]]],
+    'ন': [BM_FULL, [[28, 46], [16, 36], [28, 26], [42, 42], [76, 56]], [[78, 4], [78, 96]]],
+    'প': [BM_HALF, [[20, 14], [18, 52], [36, 34], [56, 60], [78, 46]], [[78, 4], [78, 96]]],
+    'ফ': [BM_FULL, [[50, 4], [16, 48], [50, 90]], [[50, 4], [50, 94]], [[50, 36], [84, 34], [88, 60], [70, 68]]],
+    'ব': [BM_FULL, [[64, 4], [20, 48], [64, 92]], [[66, 4], [66, 94]]],
+    'ভ': [BM_FULL, [[46, 32], [34, 20], [50, 12], [68, 28], [62, 64], [32, 88], [14, 68]], [[58, 72], [82, 86]]],
+    'ম': [BM_FULL, [[26, 4], [26, 68], [16, 56], [38, 48], [76, 66]], [[78, 4], [78, 96]]],
+    'য': [BM_FULL, [[26, 16], [18, 48], [46, 86], [76, 58]], [[78, 4], [78, 96]]],
+    'র': [BM_FULL, [[64, 4], [20, 46], [64, 82]], [[66, 4], [66, 84]], [[44, 88], [50, 94], [44, 98], [38, 94], [44, 88]]],
+    'ল': [BM_FULL, [[24, 68], [14, 52], [28, 38], [46, 56], [56, 40], [76, 54]], [[78, 4], [78, 96]]],
+    'শ': [BM_HALF, [[24, 32], [14, 18], [32, 10], [44, 28], [32, 48], [52, 32], [68, 52], [78, 42]], [[78, 4], [78, 96]]],
+    'ষ': [BM_FULL, [[26, 14], [18, 52], [46, 86], [76, 58]], [[24, 32], [74, 64]], [[78, 4], [78, 96]]],
+    'স': [BM_FULL, [[24, 14], [16, 44], [42, 48], [20, 74], [48, 86], [76, 58]], [[78, 4], [78, 96]]],
+    'হ': [BM_FULL, [[40, 26], [28, 16], [44, 10], [60, 26], [44, 48], [22, 52], [72, 94]]],
+    'ড়': [BM_FULL, [[38, 4], [38, 48], [62, 40], [64, 66], [38, 78], [16, 62]], [[48, 88], [54, 93], [48, 98], [42, 93], [48, 88]]],
+    'ঢ়': [BM_FULL, [[36, 4], [36, 66], [62, 76], [76, 56], [62, 46], [54, 58]], [[48, 88], [54, 93], [48, 98], [42, 93], [48, 88]]],
+    'য়': [BM_FULL, [[26, 14], [18, 42], [46, 74], [76, 50]], [[78, 4], [78, 82]], [[48, 88], [54, 93], [48, 98], [42, 93], [48, 88]]],
+    'ৎ': [[[44, 24], [32, 12], [50, 10], [66, 28], [62, 66], [36, 88], [18, 66]]],
+    'ং': [[[46, 22], [32, 34], [46, 48], [60, 34], [46, 22]], [[62, 54], [74, 82]]],
+    'ঃ': [[[48, 22], [36, 32], [48, 42], [60, 32], [48, 22]], [[48, 62], [36, 72], [48, 82], [60, 72], [48, 62]]],
+    'ঁ': [[[18, 46], [34, 72], [66, 72], [82, 46]], [[50, 26], [56, 32], [50, 38], [44, 32], [50, 26]]],
+    'ক্ষ': [BM_FULL, [[36, 24], [22, 14], [38, 8], [50, 24], [36, 48], [16, 56], [28, 84], [58, 82], [70, 56]], [[76, 4], [76, 94]], [[76, 42], [92, 54], [84, 76]]],
+    'জ্ঞ': [BM_FULL, [[34, 4], [34, 54], [58, 44], [60, 74], [32, 88], [14, 68]], [[58, 34], [84, 34], [84, 72], [66, 86]]]
+  };
+
+  C.StrokeRegistry.hi = HI_DATA.slice();
+  C.StrokeRegistry.hiCount = HI_DATA.length;
+  C.StrokeRegistry.hiValidated = true;
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null));
+</script>

@@ -1,0 +1,904 @@
+<script id="v3c-tracing-bn">
+(function () {
+  'use strict';
+
+  /*
+   * ================================================================
+   * VARNAMALA V2 — BANGLA STROKE REGISTRY
+   * Part C3b: Full Bangla tracing dataset
+   *
+   * Target:
+   *   window.VarnamalaV2.C.StrokeRegistry.bn
+   *
+   * Inventory:
+   *   11 independent vowels
+   *   39 standard consonant-chart entries
+   *    2 common conjuncts
+   *   -----------------------------
+   *   52 total entries
+   *
+   * SVG coordinate system:
+   *   viewBox="0 0 100 100"
+   *   Drawing margin: approximately 12..88
+   *   Full matra: y = 24
+   *   Half matra: partial line at y = 24
+   *
+   * Each stroke is represented by:
+   *   { d: SVG_PATH, start: [START_X, START_Y] }
+   *
+   * `start` is extracted automatically from the first M command.
+   *
+   * No imports, dependencies, network requests or external assets.
+   * Compatible with ordinary browser JavaScript.
+   * ================================================================
+   */
+
+  /* ---------------------------------------------------------------
+   * 1. Safe shared-registry initialization
+   * --------------------------------------------------------------- */
+
+  var V2 = window.VarnamalaV2 =
+    window.VarnamalaV2 || {};
+
+  V2.C = V2.C || {};
+
+  V2.C.StrokeRegistry =
+    V2.C.StrokeRegistry || {};
+
+  var registry = V2.C.StrokeRegistry;
+
+  if (!Array.isArray(registry.hi)) {
+    registry.hi = [];
+  }
+
+  if (!Array.isArray(registry.bn)) {
+    registry.bn = [];
+  }
+
+  /* ---------------------------------------------------------------
+   * 2. Standard matra strokes
+   *
+   * These are inserted before the main body strokes.
+   * They follow the normalized tracing convention used by this
+   * dataset.
+   * --------------------------------------------------------------- */
+
+  var FULL_MATRA = 'M 18 24 L 82 24';
+  var HALF_MATRA = 'M 24 24 L 64 24';
+
+  /* ---------------------------------------------------------------
+   * 3. Stroke constructor
+   *
+   * Important:
+   *   start[0] and start[1] are extracted from the actual SVG path.
+   *   They cannot accidentally disagree with the first M command.
+   * --------------------------------------------------------------- */
+
+  function makeStroke(d) {
+    var match = /^M\s*(-?(?:\d+\.?\d*|\.\d+))\s+(-?(?:\d+\.?\d*|\.\d+))/i.exec(d);
+
+    if (!match) {
+      throw new Error(
+        '[VarnamalaV2 BN] Invalid SVG stroke: ' + d
+      );
+    }
+
+    return {
+      d: d,
+      start: [
+        Number(match[1]),
+        Number(match[2])
+      ]
+    };
+  }
+
+  /* ---------------------------------------------------------------
+   * 4. Multilingual tracing instructions
+   *
+   * Each generated entry receives the appropriate tip for its
+   * matra class and character group.
+   * --------------------------------------------------------------- */
+
+  function makeTip(group, matraType) {
+
+    if (group === 'conjunct') {
+      return {
+        en:
+          'Begin with the shared top matra. Form the joined consonant components from left to right, following each stroke without separating the connected letter structure.',
+
+        hi:
+          'साझी ऊपरी मात्रा से शुरू करें। जुड़े हुए व्यंजन भागों को बाएँ से दाएँ बनाएं और उनके संयुक्त आकार को बनाए रखें।',
+
+        bn:
+          'প্রথমে উপরের সংযুক্ত মাত্রা টানুন। তারপর বাঁ থেকে ডানে যুক্ত ব্যঞ্জনবর্ণের অংশগুলো আঁকুন এবং তাদের সংযুক্ত গঠন বজায় রাখুন।'
+      };
+    }
+
+    if (matraType === 'full') {
+      return {
+        en:
+          'Full-matra letter: draw the complete horizontal top bar first, then form the main letter body by following the remaining strokes in order.',
+
+        hi:
+          'पूर्णमात्र अक्षर: पहले पूरी क्षैतिज ऊपरी मात्रा खींचें, फिर बाकी स्ट्रोक के क्रम में अक्षर का मुख्य आकार बनाएं।',
+
+        bn:
+          'পূর্ণমাত্রার বর্ণ: প্রথমে সম্পূর্ণ অনুভূমিক মাত্রারেখা টানুন, তারপর ক্রমানুসারে বাকি স্ট্রোকগুলো দিয়ে মূল বর্ণটি আঁকুন।'
+      };
+    }
+
+    if (matraType === 'half') {
+      return {
+        en:
+          'Half-matra letter: draw the shorter upper stroke first. Follow the body carefully and do not extend the top line into a full horizontal matra.',
+
+        hi:
+          'अर्धमात्र अक्षर: पहले छोटी ऊपरी रेखा खींचें। मुख्य आकार बनाते समय ऊपर की रेखा को पूर्ण मात्रा तक न बढ़ाएं।',
+
+        bn:
+          'অর্ধমাত্রার বর্ণ: প্রথমে ছোট ওপরের রেখাটি টানুন। মূল বর্ণ আঁকার সময় ওপরের রেখাটিকে পূর্ণমাত্রায় প্রসারিত করবেন না।'
+      };
+    }
+
+    return {
+      en:
+        'Matra-less character: do not add a continuous horizontal head bar. Begin with the upper part of the character and follow the individual body or detached-mark strokes.',
+
+      hi:
+        'मात्राहीन अक्षर: ऊपर पूरी क्षैतिज शिरोरेखा न बनाएं। अक्षर के ऊपरी भाग से शुरू करके मुख्य आकार और अलग-अलग चिह्नों के स्ट्रोक बनाएं।',
+
+      bn:
+        'মাত্রাহীন বর্ণ: ওপর দিয়ে সম্পূর্ণ অনুভূমিক মাত্রারেখা টানবেন না। বর্ণের ওপরের অংশ থেকে শুরু করে মূল আকৃতি ও আলাদা চিহ্নগুলোর স্ট্রোক আঁকুন।'
+    };
+  }
+
+  /* ---------------------------------------------------------------
+   * 5. Entry constructor
+   *
+   * Internal row format:
+   * [
+   *   character,
+   *   pronunciation,
+   *   Hindi peer,
+   *   matraType,
+   *   bodyPaths
+   * ]
+   *
+   * Final registered object contains ONLY the shared C3a fields.
+   * --------------------------------------------------------------- */
+
+  function makeEntry(row, group) {
+
+    var char = row[0];
+    var pron = row[1];
+    var peer = row[2];
+    var matraType = row[3];
+    var bodyPaths = row[4];
+
+    var allPaths = [];
+
+    if (matraType === 'full') {
+      allPaths.push(FULL_MATRA);
+    } else if (matraType === 'half') {
+      allPaths.push(HALF_MATRA);
+    }
+
+    for (var i = 0; i < bodyPaths.length; i++) {
+      allPaths.push(bodyPaths[i]);
+    }
+
+    var strokes = [];
+
+    for (var j = 0; j < allPaths.length; j++) {
+      strokes.push(makeStroke(allPaths[j]));
+    }
+
+    return {
+      char: char,
+      script: 'bn',
+      group: group,
+      pron: pron,
+      peer: peer,
+      matraType: matraType,
+      strokes: strokes,
+      tip: makeTip(group, matraType)
+    };
+  }
+
+  /* ---------------------------------------------------------------
+   * 6. BANGLA INDEPENDENT VOWELS — 11
+   *
+   * Conventional order:
+   * অ আ ই ঈ উ ঊ ঋ এ ঐ ও ঔ
+   *
+   * Matra classification:
+   * Full: অ আ ই ঈ উ ঊ
+   * Half: ঋ
+   * None: এ ঐ ও ঔ
+   * --------------------------------------------------------------- */
+
+  var VOWELS = [
+
+    [
+      'অ', 'ô', 'अ', 'full',
+      [
+        'M 53 28 C 43 32 32 43 31 55 C 30 67 40 75 53 73 C 66 71 72 61 66 52 C 62 46 52 45 46 52 C 42 57 45 64 52 65',
+        'M 53 47 C 63 39 73 41 79 50'
+      ]
+    ],
+
+    [
+      'আ', 'a', 'आ', 'full',
+      [
+        'M 43 28 C 34 37 29 49 33 60 C 38 72 52 77 64 70 C 75 64 75 52 66 47 C 59 43 50 47 47 55',
+        'M 63 46 C 70 37 78 40 80 49'
+      ]
+    ],
+
+    [
+      'ই', 'i', 'इ', 'full',
+      [
+        'M 48 28 C 38 36 32 46 36 57 C 40 68 53 73 64 66 C 73 60 70 49 61 47 C 53 45 47 52 50 59',
+        'M 55 46 C 62 39 72 40 78 47'
+      ]
+    ],
+
+    [
+      'ঈ', 'ī', 'ई', 'full',
+      [
+        'M 43 28 C 34 39 32 52 39 63 C 47 75 64 74 70 62 C 75 52 67 45 57 47',
+        'M 57 47 C 66 36 77 39 80 49'
+      ]
+    ],
+
+    [
+      'উ', 'u', 'उ', 'full',
+      [
+        'M 48 28 C 40 37 36 50 41 62 C 47 75 64 74 68 61 C 71 51 63 45 54 49',
+        'M 47 56 C 39 66 38 73 44 78'
+      ]
+    ],
+
+    [
+      'ঊ', 'ū', 'ऊ', 'full',
+      [
+        'M 45 28 C 37 39 35 53 42 65 C 50 77 67 73 68 60 C 69 50 60 46 52 51',
+        'M 57 60 C 70 64 78 73 73 82'
+      ]
+    ],
+
+    [
+      'ঋ', 'ri', 'ऋ', 'half',
+      [
+        'M 56 28 C 44 31 34 43 36 55 C 38 68 51 74 63 67 C 72 62 71 52 63 48',
+        'M 51 48 C 44 57 46 65 54 69'
+      ]
+    ],
+
+    [
+      'এ', 'e', 'ए', 'none',
+      [
+        'M 65 29 C 52 23 39 30 34 43 C 28 58 38 71 53 71 C 66 71 74 62 70 53',
+        'M 43 48 C 52 41 61 43 66 50'
+      ]
+    ],
+
+    [
+      'ঐ', 'oi', 'ऐ', 'none',
+      [
+        'M 65 29 C 51 22 38 31 34 44 C 29 58 39 70 53 70 C 66 70 74 61 70 52',
+        'M 56 31 C 65 22 77 28 78 37',
+        'M 42 48 C 51 41 60 43 65 50'
+      ]
+    ],
+
+    [
+      'ও', 'o', 'ओ', 'none',
+      [
+        'M 22 36 C 32 28 47 25 59 30 C 70 34 73 47 66 57 C 59 68 43 70 34 61 C 26 53 31 43 42 41',
+        'M 43 41 C 54 36 64 43 64 52'
+      ]
+    ],
+
+    [
+      'ঔ', 'ou', 'औ', 'none',
+      [
+        'M 22 36 C 33 27 47 25 59 30 C 70 35 73 47 66 58 C 58 68 43 70 34 61 C 26 53 31 43 42 41',
+        'M 43 41 C 54 36 64 43 64 52',
+        'M 65 58 C 75 63 81 72 76 82'
+      ]
+    ]
+
+  ];
+
+  /* ---------------------------------------------------------------
+   * 7. BANGLA CONSONANTS — 39
+   *
+   * Standard teaching-chart arrangement:
+   *
+   *  ক খ গ ঘ ঙ
+   *  চ ছ জ ঝ ঞ
+   *  ট ঠ ড ঢ ণ
+   *  ত থ দ ধ ন
+   *  প ফ ব ভ ম
+   *  য র ল
+   *  শ ষ স হ
+   *
+   *  ড় ঢ় য় ৎ
+   *  ং ঃ ঁ
+   *
+   * The three final signs are retained as consonant-chart entries
+   * to match the commonly used 39-entry school inventory.
+   *
+   * Matra classification:
+   * Full: 26 entries
+   * Half: 7 entries
+   * None: 6 entries
+   * --------------------------------------------------------------- */
+
+  var CONSONANTS = [
+
+    /* -------------------- ক-বর্গ -------------------- */
+
+    [
+      'ক', 'kô', 'क', 'full',
+      [
+        'M 51 27 C 43 35 31 43 30 55 C 29 66 39 74 51 73 C 64 72 70 62 65 53 C 61 46 52 46 46 53',
+        'M 53 48 C 64 39 74 40 80 49'
+      ]
+    ],
+
+    [
+      'খ', 'khô', 'ख', 'half',
+      [
+        'M 45 27 C 35 38 31 53 39 64 C 47 75 63 74 69 61 C 74 50 65 42 55 47 C 47 51 48 60 56 63',
+        'M 59 49 C 70 43 79 49 77 60'
+      ]
+    ],
+
+    [
+      'গ', 'gô', 'ग', 'half',
+      [
+        'M 54 27 C 43 30 33 40 32 52 C 31 64 41 72 53 69 C 66 66 70 54 62 48 C 55 43 46 47 45 55',
+        'M 56 48 C 66 40 77 44 79 54'
+      ]
+    ],
+
+    [
+      'ঘ', 'ghô', 'घ', 'full',
+      [
+        'M 42 27 C 31 38 29 51 38 62 C 47 73 61 68 64 57 C 67 46 59 41 51 46',
+        'M 64 46 C 75 39 81 47 78 58'
+      ]
+    ],
+
+    [
+      'ঙ', 'ngô', 'ङ', 'none',
+      [
+        'M 54 28 C 40 30 30 42 32 55 C 33 68 47 74 59 68 C 69 63 67 51 59 47 C 50 42 42 49 44 57',
+        'M 56 31 C 64 24 72 28 76 34'
+      ]
+    ],
+
+    /* -------------------- চ-বর্গ -------------------- */
+
+    [
+      'চ', 'cô', 'च', 'full',
+      [
+        'M 57 28 C 46 29 34 37 30 50 C 26 63 37 74 51 72 C 64 70 70 60 64 51 C 60 45 50 45 44 52',
+        'M 55 49 C 65 40 76 42 80 50'
+      ]
+    ],
+
+    [
+      'ছ', 'chhô', 'छ', 'full',
+      [
+        'M 43 28 C 34 38 30 50 35 61 C 41 73 56 76 67 66 C 76 58 70 46 60 47 C 52 48 48 56 54 63',
+        'M 55 48 C 65 36 78 40 80 52'
+      ]
+    ],
+
+    [
+      'জ', 'jô', 'ज', 'full',
+      [
+        'M 49 28 C 38 35 33 45 36 57 C 39 69 52 74 63 67 C 74 60 71 47 61 45 C 52 43 46 50 48 58',
+        'M 54 47 C 65 38 76 42 79 51'
+      ]
+    ],
+
+    [
+      'ঝ', 'jhô', 'झ', 'full',
+      [
+        'M 44 28 C 34 37 30 50 36 62 C 43 75 62 74 69 62 C 76 50 65 42 55 48 C 47 53 49 63 58 66',
+        'M 59 48 C 69 37 80 42 79 53',
+        'M 60 68 C 67 75 75 78 81 74'
+      ]
+    ],
+
+    [
+      'ঞ', 'ñô', 'ञ', 'none',
+      [
+        'M 35 35 C 45 26 60 26 68 37 C 76 47 71 61 59 66 C 46 71 32 62 32 51',
+        'M 46 45 C 52 39 61 41 64 48 C 67 55 60 61 53 59'
+      ]
+    ],
+
+    /* -------------------- ট-বর্গ -------------------- */
+
+    [
+      'ট', 'ṭô', 'ट', 'full',
+      [
+        'M 43 28 C 34 37 32 50 37 61 C 42 73 58 76 66 65 C 73 56 66 45 56 46 C 48 47 45 54 49 61',
+        'M 57 47 C 67 40 77 43 80 51'
+      ]
+    ],
+
+    [
+      'ঠ', 'ṭhô', 'ठ', 'full',
+      [
+        'M 48 28 C 37 39 32 53 40 65 C 48 77 66 74 70 61 C 73 50 62 44 53 51',
+        'M 53 51 C 61 39 74 39 81 49'
+      ]
+    ],
+
+    [
+      'ড', 'ḍô', 'ड', 'full',
+      [
+        'M 52 28 C 42 34 34 45 35 56 C 36 69 49 75 62 69 C 73 64 74 52 65 46 C 57 41 48 47 49 56',
+        'M 59 47 C 68 38 78 40 80 49'
+      ]
+    ],
+
+    [
+      'ঢ', 'ḍhô', 'ढ', 'full',
+      [
+        'M 45 28 C 36 39 32 52 39 64 C 46 76 64 75 69 62 C 73 52 65 44 56 47',
+        'M 56 47 C 65 36 77 39 80 50',
+        'M 59 64 C 68 72 77 72 82 65'
+      ]
+    ],
+
+    [
+      'ণ', 'ṇô', 'ण', 'half',
+      [
+        'M 53 28 C 41 34 34 43 35 55 C 36 67 48 73 60 68 C 71 63 73 50 64 45',
+        'M 50 48 C 43 57 46 65 54 68'
+      ]
+    ],
+
+    /* -------------------- ত-বর্গ -------------------- */
+
+    [
+      'ত', 'tô', 'त', 'full',
+      [
+        'M 48 28 C 38 35 31 47 35 59 C 39 71 53 75 64 67 C 75 59 71 48 61 46 C 53 44 47 51 49 58',
+        'M 53 48 C 63 39 75 42 80 52'
+      ]
+    ],
+
+    [
+      'থ', 'thô', 'थ', 'half',
+      [
+        'M 43 28 C 33 39 31 51 37 63 C 44 75 62 74 69 62 C 74 52 66 43 56 47',
+        'M 56 47 C 67 37 78 42 80 52',
+        'M 59 62 C 66 69 75 70 81 63'
+      ]
+    ],
+
+    [
+      'দ', 'dô', 'द', 'full',
+      [
+        'M 51 28 C 40 34 33 46 36 58 C 40 71 54 74 66 65 C 77 57 70 45 60 46 C 52 47 48 55 53 61',
+        'M 54 47 C 63 38 75 41 80 50'
+      ]
+    ],
+
+    [
+      'ধ', 'dhô', 'ध', 'half',
+      [
+        'M 47 28 C 37 37 33 50 39 62 C 46 74 63 74 69 62 C 75 51 65 43 56 48',
+        'M 56 48 C 66 37 78 40 81 51',
+        'M 59 62 C 65 71 76 76 82 71'
+      ]
+    ],
+
+    [
+      'ন', 'nô', 'न', 'full',
+      [
+        'M 47 28 C 37 36 33 49 39 61 C 45 73 59 74 68 64 C 76 55 68 45 59 47 C 52 49 48 56 53 62',
+        'M 56 47 C 66 39 76 42 80 51'
+      ]
+    ],
+
+    /* -------------------- প-বর্গ -------------------- */
+
+    [
+      'প', 'pô', 'प', 'half',
+      [
+        'M 42 28 C 33 38 31 52 38 63 C 45 75 62 73 68 60 C 73 49 64 43 55 48',
+        'M 55 48 C 65 38 78 42 80 52'
+      ]
+    ],
+
+    [
+      'ফ', 'phô', 'फ', 'full',
+      [
+        'M 42 28 C 33 38 31 51 38 63 C 45 75 62 73 68 60 C 73 49 64 43 55 48',
+        'M 55 48 C 65 38 78 42 80 52',
+        'M 60 59 C 70 65 78 75 75 82'
+      ]
+    ],
+
+    [
+      'ব', 'bô', 'ब', 'full',
+      [
+        'M 51 28 C 40 36 34 47 37 59 C 40 72 54 76 65 68 C 77 59 72 46 61 46 C 53 46 47 53 51 61',
+        'M 56 47 C 65 39 76 42 81 50'
+      ]
+    ],
+
+    [
+      'ভ', 'bhô', 'भ', 'full',
+      [
+        'M 45 28 C 35 38 31 51 39 63 C 47 76 66 74 71 61 C 75 51 66 44 56 47',
+        'M 56 47 C 67 38 79 42 81 53',
+        'M 57 58 C 66 66 75 74 76 82'
+      ]
+    ],
+
+    [
+      'ম', 'mô', 'म', 'full',
+      [
+        'M 40 28 C 31 37 29 51 37 63 C 45 75 60 75 68 65 C 75 56 68 46 59 48',
+        'M 59 48 C 68 40 77 44 80 52',
+        'M 43 60 C 49 69 59 74 67 72'
+      ]
+    ],
+
+    /* -------------------- অন্তঃস্থ বর্ণ -------------------- */
+
+    [
+      'য', 'jô', 'य', 'full',
+      [
+        'M 48 28 C 38 36 32 49 37 61 C 42 73 56 75 66 65 C 75 56 68 46 59 46 C 52 46 47 52 50 59',
+        'M 56 47 C 65 38 77 40 81 50'
+      ]
+    ],
+
+    [
+      'র', 'rô', 'र', 'full',
+      [
+        'M 47 28 C 38 39 34 50 39 61 C 44 72 57 75 66 66 C 75 57 68 46 59 47 C 51 48 48 55 53 61',
+        'M 53 48 C 63 40 75 42 80 50'
+      ]
+    ],
+
+    [
+      'ল', 'lô', 'ल', 'full',
+      [
+        'M 46 28 C 38 37 33 50 38 61 C 43 73 58 76 67 65 C 75 56 67 45 58 47',
+        'M 58 47 C 68 38 78 42 81 51',
+        'M 57 49 C 57 57 61 63 69 65'
+      ]
+    ],
+
+    /* -------------------- উষ্ম বর্ণ -------------------- */
+
+    [
+      'শ', 'shô', 'श', 'half',
+      [
+        'M 48 28 C 38 36 32 47 37 58 C 42 70 56 75 67 66 C 76 58 70 47 61 47',
+        'M 61 47 C 70 39 79 43 81 53'
+      ]
+    ],
+
+    [
+      'ষ', 'ṣô', 'ष', 'full',
+      [
+        'M 46 28 C 36 38 33 51 40 63 C 47 75 64 74 69 61 C 73 51 64 44 55 48',
+        'M 55 48 C 65 38 77 41 81 52',
+        'M 58 62 C 65 71 74 76 80 72'
+      ]
+    ],
+
+    [
+      'স', 'sô', 'स', 'full',
+      [
+        'M 51 28 C 41 35 34 46 37 58 C 40 70 54 74 65 66 C 76 58 72 47 63 46 C 54 45 48 52 51 59',
+        'M 55 48 C 65 39 77 42 81 51'
+      ]
+    ],
+
+    [
+      'হ', 'hô', 'ह', 'full',
+      [
+        'M 43 28 C 33 39 32 52 40 64 C 48 76 65 73 70 61 C 74 51 66 44 57 48',
+        'M 57 48 C 67 38 78 41 82 50',
+        'M 46 60 C 51 67 62 70 69 65'
+      ]
+    ],
+
+    /* -------------------- অতিরিক্ত ব্যঞ্জনবর্ণ -------------------- */
+
+    [
+      'ড়', 'ṛô', 'ड़', 'full',
+      [
+        'M 50 28 C 39 37 33 49 38 61 C 43 74 59 76 68 66 C 76 57 68 46 59 48',
+        'M 59 48 C 68 39 79 42 82 51',
+        'M 68 36 C 75 30 81 31 84 36'
+      ]
+    ],
+
+    [
+      'ঢ়', 'ṛhô', 'ढ़', 'full',
+      [
+        'M 45 28 C 35 38 32 51 39 63 C 47 76 65 74 70 61 C 74 51 65 43 56 48',
+        'M 56 48 C 67 38 78 41 82 51',
+        'M 65 35 C 73 29 81 31 84 37',
+        'M 58 61 C 68 70 76 72 82 67'
+      ]
+    ],
+
+    [
+      'য়', 'yô', 'य़', 'full',
+      [
+        'M 48 28 C 37 37 33 50 38 62 C 44 74 59 76 68 65 C 76 55 67 45 58 47',
+        'M 58 47 C 67 39 78 42 81 51',
+        'M 70 34 C 76 28 82 30 85 35'
+      ]
+    ],
+
+    [
+      'ৎ', 't', 'त्', 'none',
+      [
+        'M 35 34 C 45 27 61 27 69 39 C 77 51 69 64 57 68 C 46 72 33 63 32 52',
+        'M 48 45 C 54 40 64 43 66 51 C 67 58 61 62 54 61'
+      ]
+    ],
+
+    /* -------------------- অযোগবাহ চিহ্ন -------------------- */
+
+    [
+      'ং', 'ng', 'ं', 'none',
+      [
+        'M 44 39 C 37 32 39 25 47 24 C 55 23 60 30 56 36 C 52 42 46 42 44 39',
+        'M 58 49 C 64 45 72 47 74 53 C 76 60 69 64 63 61'
+      ]
+    ],
+
+    [
+      'ঃ', 'h', 'ः', 'none',
+      [
+        'M 42 40 C 39 36 41 31 45 31 C 49 31 51 36 48 40',
+        'M 60 40 C 57 36 59 31 63 31 C 67 31 69 36 66 40',
+        'M 44 59 C 48 54 54 54 58 59'
+      ]
+    ],
+
+    [
+      'ঁ', 'nasalization', 'ँ', 'none',
+      [
+        'M 30 41 C 39 32 50 27 61 30 C 70 32 75 39 74 45',
+        'M 47 28 C 43 23 44 18 49 17 C 54 17 57 22 54 27',
+        'M 43 58 C 49 52 58 52 64 58'
+      ]
+    ]
+
+  ];
+
+  /* ---------------------------------------------------------------
+   * 8. COMMON CONJUNCTS — 2
+   *
+   * Added as separate handwriting / tracing exercises.
+   *
+   * ক্ষ = ক্ + ষ
+   * জ্ঞ = জ্ + ঞ
+   *
+   * These are pedagogical conjunct entries, not additional
+   * independent basic alphabet letters.
+   * --------------------------------------------------------------- */
+
+  var CONJUNCTS = [
+
+    [
+      'ক্ষ', 'kṣô', 'क्ष', 'full',
+      [
+        'M 48 27 C 38 35 31 46 34 57 C 37 68 48 73 59 66 C 68 60 67 50 59 47',
+        'M 59 47 C 68 38 78 41 81 51',
+        'M 55 49 C 47 56 46 66 53 72 C 61 79 72 74 73 64',
+        'M 64 54 C 74 53 80 60 76 68'
+      ]
+    ],
+
+    [
+      'জ্ঞ', 'gyô', 'ज्ञ', 'full',
+      [
+        'M 48 27 C 38 35 33 46 38 57 C 43 69 57 73 67 64 C 76 55 68 46 59 47',
+        'M 59 47 C 69 38 79 42 81 51',
+        'M 44 54 C 49 47 59 47 65 54 C 72 63 66 75 55 76',
+        'M 55 76 C 65 82 75 77 80 69'
+      ]
+    ]
+
+  ];
+
+  /* ---------------------------------------------------------------
+   * 9. Build the final 52-entry dataset
+   * --------------------------------------------------------------- */
+
+  var DATA = [];
+
+  var i;
+
+  for (i = 0; i < VOWELS.length; i++) {
+    DATA.push(makeEntry(VOWELS[i], 'vowel'));
+  }
+
+  for (i = 0; i < CONSONANTS.length; i++) {
+    DATA.push(makeEntry(CONSONANTS[i], 'consonant'));
+  }
+
+  for (i = 0; i < CONJUNCTS.length; i++) {
+    DATA.push(makeEntry(CONJUNCTS[i], 'conjunct'));
+  }
+
+  /* ---------------------------------------------------------------
+   * 10. Dataset validation
+   *
+   * Checks:
+   *   - Exactly 52 entries
+   *   - Unique Bangla characters
+   *   - Correct script identifier
+   *   - Valid group and matra values
+   *   - Every entry has at least one stroke
+   *   - Every stroke starts with M
+   *   - start[] exactly matches the first M coordinates
+   * --------------------------------------------------------------- */
+
+  if (DATA.length !== 52) {
+    throw new Error(
+      '[VarnamalaV2 BN] Expected 52 characters; received ' +
+      DATA.length
+    );
+  }
+
+  var seen = Object.create(null);
+
+  for (i = 0; i < DATA.length; i++) {
+
+    var entry = DATA[i];
+
+    if (seen[entry.char]) {
+      throw new Error(
+        '[VarnamalaV2 BN] Duplicate character: ' + entry.char
+      );
+    }
+
+    seen[entry.char] = true;
+
+    if (entry.script !== 'bn') {
+      throw new Error(
+        '[VarnamalaV2 BN] Invalid script: ' + entry.char
+      );
+    }
+
+    if (
+      entry.group !== 'vowel' &&
+      entry.group !== 'consonant' &&
+      entry.group !== 'conjunct'
+    ) {
+      throw new Error(
+        '[VarnamalaV2 BN] Invalid group: ' + entry.char
+      );
+    }
+
+    if (
+      entry.matraType !== 'full' &&
+      entry.matraType !== 'half' &&
+      entry.matraType !== 'none'
+    ) {
+      throw new Error(
+        '[VarnamalaV2 BN] Invalid matraType: ' + entry.char
+      );
+    }
+
+    if (!entry.strokes.length) {
+      throw new Error(
+        '[VarnamalaV2 BN] Missing strokes: ' + entry.char
+      );
+    }
+
+    for (var j = 0; j < entry.strokes.length; j++) {
+
+      var stroke = entry.strokes[j];
+
+      if (
+        !stroke ||
+        typeof stroke.d !== 'string' ||
+        !Array.isArray(stroke.start) ||
+        stroke.start.length !== 2
+      ) {
+        throw new Error(
+          '[VarnamalaV2 BN] Invalid stroke: ' + entry.char
+        );
+      }
+
+      var match =
+        /^M\s*(-?(?:\d+\.?\d*|\.\d+))\s+(-?(?:\d+\.?\d*|\.\d+))/i.exec(
+          stroke.d
+        );
+
+      if (!match) {
+        throw new Error(
+          '[VarnamalaV2 BN] Stroke has no initial M: ' +
+          entry.char
+        );
+      }
+
+      var sx = Number(match[1]);
+      var sy = Number(match[2]);
+
+      if (
+        stroke.start[0] !== sx ||
+        stroke.start[1] !== sy
+      ) {
+        throw new Error(
+          '[VarnamalaV2 BN] Start-coordinate mismatch: ' +
+          entry.char
+        );
+      }
+    }
+  }
+
+  /* ---------------------------------------------------------------
+   * 11. Idempotent registration
+   *
+   * Existing Hindi entries remain untouched.
+   *
+   * If this script is loaded again:
+   *   - Existing matching Bangla characters are updated.
+   *   - Missing Bangla characters are appended.
+   *   - Duplicate copies are not created by this module.
+   *
+   * Each registered character retains EXACTLY the C3a data schema:
+   *
+   * {
+   *   char,
+   *   script,
+   *   group,
+   *   pron,
+   *   peer,
+   *   matraType,
+   *   strokes,
+   *   tip
+   * }
+   * --------------------------------------------------------------- */
+
+  for (i = 0; i < DATA.length; i++) {
+
+    var current = DATA[i];
+    var found = -1;
+
+    for (var k = 0; k < registry.bn.length; k++) {
+
+      var old = registry.bn[k];
+
+      if (
+        old &&
+        old.char === current.char &&
+        old.script === 'bn'
+      ) {
+        found = k;
+        break;
+      }
+    }
+
+    if (found >= 0) {
+      registry.bn[found] = current;
+    } else {
+      registry.bn.push(current);
+    }
+  }
+
+})();
+</script>

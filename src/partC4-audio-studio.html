@@ -1,0 +1,2924 @@
+<script id="v3c-audio-studio">
+/*
+ * Part C4 — Extended Offline Audio & Shadowing Studio
+ * ---------------------------------------------------------------------------
+ * Drop this entire script after Option A / B / C1 have initialized.
+ * Plain IIFE: no modules, imports, exports, or external dependencies.
+ *
+ * All CSS classes use the .v3c-* namespace.
+ * UI containers use data-no-speech="true".
+ * Alphabet tiles are rendered only when their exact audio keys are verified.
+ */
+(function (window, document) {
+  'use strict';
+
+  if (!window || !document) return;
+
+  var APP = window.VarnamalaV2 = window.VarnamalaV2 || {};
+  var C = APP.C = APP.C || {};
+  var B = APP.B = APP.B || {};
+
+  /* ========================================================================
+   * A. SURVIVAL WORDS MANIFEST — exactly 24 Hindi + 24 Bangla entries.
+   * ====================================================================== */
+
+  var SURVIVAL_PAIRS = [
+    ['hello', 'नमस्ते', 'নমস্কার', 'namaste', 'nomoshkar', 'Hello / greetings', 'greeting'],
+    ['thank-you', 'धन्यवाद', 'ধন্যবাদ', 'dhanyavaad', 'dhonnobad', 'Thank you', 'courtesy'],
+    ['please', 'कृपया', 'দয়া করে', 'kripaya', 'doya kore', 'Please', 'courtesy'],
+    ['sorry', 'माफ़ कीजिए', 'মাফ করবেন', 'maaf kijiye', 'maaf korben', 'Sorry / excuse me', 'courtesy'],
+    ['yes', 'हाँ', 'হ্যাঁ', 'haan', 'hyã', 'Yes', 'basic'],
+    ['no', 'नहीं', 'না', 'nahin', 'na', 'No', 'basic'],
+    ['water', 'पानी', 'পানি', 'paani', 'pani', 'Water', 'food-and-drink'],
+    ['food', 'खाना', 'খাবার', 'khaana', 'khabar', 'Food', 'food-and-drink'],
+    ['how-much', 'यह कितने का है?', 'এটার দাম কত?', 'yah kitne ka hai', 'etar dam koto', 'How much is this?', 'shopping'],
+    ['station-where', 'स्टेशन कहाँ है?', 'স্টেশন কোথায়?', 'station kahaan hai', 'steshon kothay', 'Where is the station?', 'directions'],
+    ['stop', 'रुकिए', 'থামুন', 'rukiye', 'thamun', 'Stop', 'safety'],
+    ['help', 'मदद कीजिए', 'আমাকে সাহায্য করুন', 'madad kijiye', 'amake shahajjo korun', 'Please help me', 'emergency'],
+    ['train', 'ट्रेन', 'ট্রেন', 'train', 'tren', 'Train', 'travel'],
+    ['station', 'स्टेशन', 'স্টেশন', 'station', 'steshon', 'Station', 'travel'],
+    ['hospital', 'अस्पताल', 'হাসপাতাল', 'aspataal', 'hashpatal', 'Hospital', 'emergency'],
+    ['dont-understand', 'मुझे समझ नहीं आया', 'আমি বুঝতে পারছি না', 'mujhe samajh nahin aaya', 'ami bujhte parchhi na', 'I do not understand', 'communication'],
+    ['speak-slowly', 'धीरे बोलिए', 'দয়া করে আস্তে কথা বলুন', 'dheere boliye', 'doya kore aste kotha bolun', 'Please speak slowly', 'communication'],
+    ['toilet-where', 'शौचालय कहाँ है?', 'টয়লেট কোথায়?', 'shauchalaya kahaan hai', 'toilet kothay', 'Where is the toilet?', 'directions'],
+    ['one', 'एक', 'এক', 'ek', 'ek', 'One', 'numbers'],
+    ['two', 'दो', 'দুই', 'do', 'dui', 'Two', 'numbers'],
+    ['three', 'तीन', 'তিন', 'teen', 'tin', 'Three', 'numbers'],
+    ['today', 'आज', 'আজ', 'aaj', 'aj', 'Today', 'time'],
+    ['tomorrow', 'कल', 'আগামীকাল', 'kal', 'agamikal', 'Tomorrow', 'time'],
+    ['what-time', 'अभी कितने बजे हैं?', 'এখন কয়টা বাজে?', 'abhi kitne baje hain', 'ekhon koyta bajey', 'What time is it now?', 'time']
+  ];
+
+  var SURVIVAL_WORDS = [];
+
+  SURVIVAL_PAIRS.forEach(function (p) {
+    var common = { en: p[5], hi: p[1], bn: p[2] };
+
+    SURVIVAL_WORDS.push({
+      id: p[0] + '-hi',
+      lang: 'hi',
+      text: p[1],
+      counterpart: p[2],
+      pron: p[3],
+      meaning: { en: common.en, hi: common.hi, bn: common.bn },
+      category: p[6]
+    });
+
+    SURVIVAL_WORDS.push({
+      id: p[0] + '-bn',
+      lang: 'bn',
+      text: p[2],
+      counterpart: p[1],
+      pron: p[4],
+      meaning: { en: common.en, hi: common.hi, bn: common.bn },
+      category: p[6]
+    });
+  });
+
+  /*
+   * IMPORTANT: Keep this empty object and exact marker.
+   * The Windows compiler injects base64 MP3 strings using keys such as:
+   * "hi|नमस्ते" and "bn|নমস্কার".
+   */
+  var ExtraAudio = C.ExtraAudio = {
+    manifest: SURVIVAL_WORDS,
+    clips: { /* [EMBEDDED_SURVIVAL_MP3_CLIPS] */ }
+  };
+
+  /* ========================================================================
+   * Shared helpers — language, data, HTML escaping and audio payloads.
+   * ====================================================================== */
+
+  function normalizeLang(code) {
+    var s = String(code == null ? '' : code)
+      .toLowerCase()
+      .replace(/_/g, '-');
+
+    if (s === 'hi' || s.indexOf('hi-') === 0 || s.indexOf('hindi') >= 0) {
+      return 'hi';
+    }
+
+    if (
+      s === 'bn' ||
+      s.indexOf('bn-') === 0 ||
+      s.indexOf('bangla') >= 0 ||
+      s.indexOf('bengali') >= 0
+    ) {
+      return 'bn';
+    }
+
+    return '';
+  }
+
+  function getDirection() {
+    try {
+      return APP.bridge && typeof APP.bridge.getDirection === 'function'
+        ? String(APP.bridge.getDirection() || 'bn-hi').toLowerCase()
+        : 'bn-hi';
+    } catch (_) {
+      return 'bn-hi';
+    }
+  }
+
+  /*
+   * bn-hi means Bangla interface/source -> Hindi target.
+   * hi-bn means Hindi interface/source -> Bangla target.
+   */
+  function getTargetLang() {
+    var d = getDirection().replace(/[^a-z]/g, '');
+
+    if (
+      d.indexOf('bnhi') === 0 ||
+      (d.indexOf('bn') >= 0 && d.indexOf('hi') > d.indexOf('bn'))
+    ) {
+      return 'hi';
+    }
+
+    if (
+      d.indexOf('hibn') === 0 ||
+      (d.indexOf('hi') >= 0 && d.indexOf('bn') > d.indexOf('hi'))
+    ) {
+      return 'bn';
+    }
+
+    return 'hi';
+  }
+
+  function getUiLang() {
+    try {
+      var l = APP.bridge && typeof APP.bridge.getUiLang === 'function'
+        ? APP.bridge.getUiLang()
+        : 'en';
+
+      l = normalizeLang(l) || String(l || '').toLowerCase().slice(0, 2);
+
+      return l === 'hi' || l === 'bn' ? l : 'en';
+    } catch (_) {
+      return 'en';
+    }
+  }
+
+  function escapeHTML(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      }[ch];
+    });
+  }
+
+  function asArray(value) {
+    if (Array.isArray(value)) return value;
+
+    if (value && typeof value === 'object') {
+      return Object.keys(value).map(function (k) {
+        return value[k];
+      });
+    }
+
+    return [];
+  }
+
+  function pickValue(obj, keys) {
+    if (!obj || typeof obj !== 'object') return '';
+
+    for (var i = 0; i < keys.length; i++) {
+      var v = obj[keys[i]];
+
+      if (
+        v != null &&
+        (typeof v === 'string' || typeof v === 'number') &&
+        String(v).trim()
+      ) {
+        return String(v).trim();
+      }
+    }
+
+    return '';
+  }
+
+  function getSpeechSynthesis() {
+    try {
+      return window.speechSynthesis || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getVoices() {
+    var synth = getSpeechSynthesis();
+
+    if (!synth || typeof synth.getVoices !== 'function') return [];
+
+    try {
+      return synth.getVoices() || [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function localVoicesFor(lang) {
+    return getVoices().filter(function (voice) {
+      var voiceLang = normalizeLang(voice && voice.lang);
+
+      return voiceLang === lang && (!voice || voice.localService !== false);
+    });
+  }
+
+  function hasLocalVoice(lang) {
+    return localVoicesFor(lang).length > 0;
+  }
+
+  var currentRateOverride = 0;
+  var activeEmbeddedAudio = null;
+  var activeObjectUrl = '';
+
+  function speechRateValue() {
+    var select = document.getElementById('speechRateSelect');
+    var n = select ? parseFloat(select.value) : NaN;
+
+    if (!isFinite(n) || n <= 0) {
+      n = currentRateOverride || 1;
+    }
+
+    return Math.max(0.5, Math.min(2, n));
+  }
+
+  function looksLikeBase64(value) {
+    if (typeof value !== 'string') return false;
+
+    if (/^data:audio\//i.test(value)) return true;
+
+    var s = value
+      .replace(/^base64,/i, '')
+      .replace(/\s+/g, '');
+
+    return s.length > 48 && /^[A-Za-z0-9+/=]+$/.test(s);
+  }
+
+  /*
+   * Supports injected base64 strings, data URIs, Blobs, and simple clip objects.
+   */
+  function extractAudioPayload(value, depth) {
+    depth = depth || 0;
+
+    if (depth > 5 || value == null) return null;
+
+    if (typeof value === 'string') {
+      return looksLikeBase64(value)
+        ? value.replace(/^base64,/i, '').replace(/\s+/g, '')
+        : null;
+    }
+
+    if (typeof Blob !== 'undefined' && value instanceof Blob) {
+      return value;
+    }
+
+    if (typeof value !== 'object') return null;
+
+    var keys = [
+      'base64',
+      'audioBase64',
+      'data',
+      'src',
+      'url',
+      'audio',
+      'clip',
+      'mp3',
+      'content'
+    ];
+
+    for (var i = 0; i < keys.length; i++) {
+      if (value[keys[i]] != null) {
+        var found = extractAudioPayload(value[keys[i]], depth + 1);
+
+        if (found) return found;
+      }
+    }
+
+    return null;
+  }
+
+  function stopActiveEmbeddedAudio() {
+    if (activeEmbeddedAudio) {
+      try {
+        activeEmbeddedAudio.pause();
+        activeEmbeddedAudio.removeAttribute('src');
+        activeEmbeddedAudio.load();
+      } catch (_) {}
+
+      activeEmbeddedAudio = null;
+    }
+
+    if (activeObjectUrl) {
+      try {
+        URL.revokeObjectURL(activeObjectUrl);
+      } catch (_) {}
+
+      activeObjectUrl = '';
+    }
+  }
+
+  /*
+   * AUDIO USER-GESTURE RULE:
+   * audio.play() is called synchronously in this function.
+   * Do not add a timeout, promise chain or await before audio.play().
+   * Android WebView playback policies depend on the direct tap call stack.
+   */
+  function playEmbeddedPayload(payload, rate) {
+    var data = extractAudioPayload(payload);
+
+    if (!data) {
+      return {
+        ok: false,
+        mode: 'embedded',
+        reason: 'invalid-clip'
+      };
+    }
+
+    stopActiveEmbeddedAudio();
+
+    var audio = document.createElement('audio');
+
+    audio.preload = 'auto';
+    audio.playsInline = true;
+    audio.setAttribute('playsinline', '');
+
+    var src = '';
+
+    if (typeof Blob !== 'undefined' && data instanceof Blob) {
+      activeObjectUrl = URL.createObjectURL(data);
+      src = activeObjectUrl;
+    } else if (/^data:audio\//i.test(data)) {
+      src = data;
+    } else {
+      src = 'data:audio/mpeg;base64,' + data;
+    }
+
+    audio.src = src;
+
+    audio.playbackRate = Math.max(
+      0.5,
+      Math.min(2, Number(rate) || speechRateValue())
+    );
+
+    activeEmbeddedAudio = audio;
+
+    var cleanup = function () {
+      if (activeEmbeddedAudio === audio) {
+        stopActiveEmbeddedAudio();
+      }
+    };
+
+    audio.addEventListener('ended', cleanup, { once: true });
+    audio.addEventListener('error', cleanup, { once: true });
+
+    try {
+      var playResult = audio.play();
+
+      if (playResult && typeof playResult.catch === 'function') {
+        playResult.catch(function () {
+          cleanup();
+        });
+      }
+
+      /* Synchronous success result required by the bridge contract. */
+      return { ok: true, mode: 'embedded' };
+
+    } catch (err) {
+      cleanup();
+
+      return {
+        ok: false,
+        mode: 'embedded',
+        reason: 'playback-blocked',
+        error: err
+      };
+    }
+  }
+
+  /* ========================================================================
+   * Alphabet clip lookup.
+   * Exact glyph keys must exist; no tile is synthesized.
+   * Supports flat maps, per-language maps and keyed clip records.
+   * ====================================================================== */
+
+  function getAlphabetAudioRoot() {
+    /*
+     * A classic-script global may be a window property or a global lexical
+     * binding. Check both without modifying the read-only global.
+     */
+    try {
+      if (typeof embeddedAlphabetAudio !== 'undefined') {
+        return embeddedAlphabetAudio;
+      }
+    } catch (_) {}
+
+    return window.embeddedAlphabetAudio || null;
+  }
+
+  function findAlphabetClip(lang, key) {
+    var root = getAlphabetAudioRoot();
+
+    if (!root || typeof root !== 'object') return null;
+
+    var candidates = [];
+    var langNode = root[lang];
+
+    if (langNode && typeof langNode === 'object') {
+      candidates.push(langNode);
+    }
+
+    candidates.push(root);
+
+    var compositeKeys = [
+      lang + '|' + key,
+      lang + ':' + key,
+      lang + '-' + key,
+      lang + '_' + key
+    ];
+
+    /* First try direct and language-specific keys. */
+    for (var c = 0; c < candidates.length; c++) {
+      var node = candidates[c];
+
+      for (var j = 0; j < compositeKeys.length; j++) {
+        if (Object.prototype.hasOwnProperty.call(node, compositeKeys[j])) {
+          var directComposite = extractAudioPayload(node[compositeKeys[j]]);
+
+          if (directComposite) return node[compositeKeys[j]];
+        }
+      }
+
+      if (Object.prototype.hasOwnProperty.call(node, key)) {
+        var direct = extractAudioPayload(node[key]);
+
+        if (direct) return node[key];
+      }
+    }
+
+    /* Then support nested maps or array-based clip records. */
+    var seen = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+
+    function walk(node, depth) {
+      if (!node || typeof node !== 'object' || depth > 6) {
+        return null;
+      }
+
+      if (seen) {
+        if (seen.has(node)) return null;
+        seen.add(node);
+      }
+
+      if (Array.isArray(node)) {
+        for (var a = 0; a < node.length; a++) {
+          var rec = node[a];
+
+          if (rec && typeof rec === 'object') {
+            var recKey = pickValue(rec, [
+              'key',
+              'symbol',
+              'char',
+              'character',
+              'text',
+              'glyph'
+            ]);
+
+            if (recKey === key) {
+              var recPayload = extractAudioPayload(rec);
+
+              if (recPayload) return rec;
+            }
+          }
+
+          var inArray = walk(rec, depth + 1);
+
+          if (inArray) return inArray;
+        }
+
+        return null;
+      }
+
+      var names = Object.keys(node);
+
+      for (var i = 0; i < names.length; i++) {
+        var name = names[i];
+
+        if (name === key || compositeKeys.indexOf(name) >= 0) {
+          if (extractAudioPayload(node[name])) {
+            return node[name];
+          }
+        }
+      }
+
+      for (var k = 0; k < names.length; k++) {
+        var child = walk(node[names[k]], depth + 1);
+
+        if (child) return child;
+      }
+
+      return null;
+    }
+
+    return walk(root, 0);
+  }
+
+  /*
+   * Counts base64 strings in flat maps, nested maps and clip records.
+   * It does not count ordinary text properties as audio clips.
+   */
+  function countEmbeddedClips(root) {
+    if (!root || typeof root !== 'object') return 0;
+
+    var count = 0;
+    var seen = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+
+    function walk(node, depth) {
+      if (node == null || depth > 8) return;
+
+      if (typeof node === 'string') {
+        if (looksLikeBase64(node)) count++;
+        return;
+      }
+
+      if (typeof Blob !== 'undefined' && node instanceof Blob) {
+        count++;
+        return;
+      }
+
+      if (typeof node !== 'object') return;
+
+      if (seen) {
+        if (seen.has(node)) return;
+        seen.add(node);
+      }
+
+      var keys = Object.keys(node);
+
+      /* Count every direct clip in a flat map or keyed record. */
+      var directClips = 0;
+
+      for (var i = 0; i < keys.length; i++) {
+        var child = node[keys[i]];
+
+        if (typeof child === 'string' && looksLikeBase64(child)) {
+          directClips++;
+        } else if (typeof Blob !== 'undefined' && child instanceof Blob) {
+          directClips++;
+        }
+      }
+
+      if (directClips) {
+        count += directClips;
+        return;
+      }
+
+      keys.forEach(function (key) {
+        walk(node[key], depth + 1);
+      });
+    }
+
+    walk(root, 0);
+    return count;
+  }
+
+  /* ========================================================================
+   * Non-destructive speak bridge enhancement.
+   *
+   * The previous bridge implementation is retained as the fallback.
+   * The wrapper only intercepts when:
+   *   1. The exact embedded survival clip exists; AND
+   *   2. The browser is offline OR no local voice exists for that language.
+   * ====================================================================== */
+
+  function installSpeakBridge() {
+    var bridge = APP.bridge;
+
+    if (
+      !bridge ||
+      typeof bridge.speak !== 'function' ||
+      bridge.speak.__v3cWrapped
+    ) {
+      return;
+    }
+
+    var originalSpeak = bridge.speak;
+
+    var wrappedSpeak = function (text, langCode) {
+      var lang = normalizeLang(langCode) || getTargetLang();
+      var cleanText = String(text == null ? '' : text).trim();
+
+      var clip = cleanText && ExtraAudio.clips[lang + '|' + cleanText];
+
+      var browserOffline = false;
+
+      try {
+        browserOffline = window.navigator && window.navigator.onLine === false;
+      } catch (_) {}
+
+      if (clip && (browserOffline || !hasLocalVoice(lang))) {
+        return playEmbeddedPayload(clip, speechRateValue());
+      }
+
+      /* Preserve the original arguments, this-context and return value. */
+      return originalSpeak.apply(this, arguments);
+    };
+
+    wrappedSpeak.__v3cWrapped = true;
+    wrappedSpeak.__v3cOriginal = originalSpeak;
+
+    try {
+      bridge.speak = wrappedSpeak;
+    } catch (_) {}
+  }
+
+  installSpeakBridge();
+
+  /* ========================================================================
+   * UI translations — English, Hindi and Bangla.
+   * ====================================================================== */
+
+  var TEXT = {
+    en: {
+      title: 'Audio & Shadowing Studio',
+      subtitle: 'Offline-first listening, pronunciation and speaking practice',
+
+      survival: 'Offline Survival Pack',
+      soundboard: 'Syllable & Matra Board',
+      shadow: 'Shadowing Trainer',
+      mic: 'Record & Compare',
+
+      survivalDesc: '48 essential travel and everyday phrases. The active target language follows your Hindi ⇄ Bangla direction.',
+      soundDesc: 'Only sounds with verified embedded alphabet clips appear here. This board does not fall back to online audio or TTS.',
+      shadowDesc: 'Listen to one item, hide the text, and repeat it aloud.',
+      micDesc: 'Your recording stays in this browser session only. Audio is never uploaded.',
+
+      pronunciation: 'Pronunciation',
+      meaning: 'Meaning',
+      offlineReady: 'Offline Ready ✓',
+      deviceTts: 'Device TTS',
+
+      playNormal: '▶ Normal',
+      playSlow: '🐢 Slow',
+      bookmark: '☆ Bookmark',
+      bookmarked: '★ Bookmarked',
+
+      play: '▶ Play',
+      previous: 'Previous',
+      next: 'Next',
+      hide: 'Hide Text (Ears-Only)',
+      show: 'Show Text',
+      repeat: 'Now repeat aloud!',
+
+      source: 'Source',
+      survivalSource: 'Survival Pack',
+      vocabSource: 'Vocab Categories',
+      dialogueSource: 'Mini-Dialogues',
+
+      category: 'Category',
+      allCategories: 'All categories',
+      noItems: 'No items are available for this source yet.',
+      noTiles: 'No matching embedded alphabet clips were found. The sound board will only show verified clip keys.',
+      verifiedOnly: 'Verified offline clips only',
+
+      compare: 'Minimal Contrast Pair Player',
+      pairHint: 'Tap A and B repeatedly to compare the sounds.',
+      compareA: 'Button A',
+      compareB: 'Button B',
+      hindiCompare: 'Hindi comparison',
+
+      micTitle: 'Local microphone recording',
+      record: '🎙 Record (max 8s)',
+      stop: '⏹ Stop',
+      playRecording: '▶ Play My Recording',
+      playTarget: '🔊 Play Target',
+
+      micUnavailable: 'Microphone recording is not available in this browser context. This can happen on file:// pages or when microphone permission is blocked. The rest of the studio still works.',
+      micPermission: 'Microphone permission was not granted or the device could not start recording. Nothing was uploaded.',
+      recording: 'Recording… auto-stops at 8 seconds.',
+      recorded: 'Recording ready in local memory.',
+      noRecording: 'Record a short sample to compare your pronunciation.',
+
+      voiceStatus: 'Offline Voice Readiness',
+      alphabetClips: 'Embedded alphabet / matra clips',
+      survivalClips: 'Embedded survival phrase clips',
+      hiVoices: 'Local Hindi voices',
+      bnVoices: 'Local Bangla voices',
+
+      windows: 'Windows',
+      android: 'Android',
+
+      fullReady: 'Full phrase pack embedded — offline audio is ready.',
+      partialReady: 'Partial offline coverage: alphabet clips are bundled; phrases without clips need an installed local voice.',
+      noAlphabet: 'Alphabet clips were not detected. Check that Option A has loaded its embedded audio map.',
+      currentDevice: 'Voice counts below describe this browser/device only; another device must be checked on that device.',
+
+      target: 'Target language',
+
+      groups: {
+        greeting: 'Greetings',
+        courtesy: 'Courtesy',
+        basic: 'Basics',
+        'food-and-drink': 'Food & drink',
+        shopping: 'Shopping',
+        directions: 'Directions',
+        safety: 'Safety',
+        emergency: 'Emergency',
+        travel: 'Travel',
+        communication: 'Communication',
+        numbers: 'Numbers',
+        time: 'Time'
+      },
+
+      normalSpeed: 'Normal speed',
+      unavailable: 'Unavailable',
+      languageHi: 'Hindi',
+      languageBn: 'Bangla',
+
+      alphabetTitleBn: 'Bangla syllables, signs & conjuncts',
+      alphabetTitleHi: 'Hindi vowels, contrasts & conjuncts',
+
+      vowelGroup: 'Vowels',
+      contrastGroup: 'Dental / retroflex contrasts',
+      sibilantGroup: 'Sibilants',
+      conjunctGroup: 'Conjuncts',
+      signsGroup: 'Special letters and signs',
+
+      stateError: 'This feature is temporarily unavailable.',
+      noVocab: 'Option B vocabulary data is not available yet.',
+      noDialogues: 'Option B mini-dialogues are not available yet.'
+    },
+
+    hi: {
+      title: 'ऑडियो और शैडोइंग स्टूडियो',
+      subtitle: 'ऑफ़लाइन सुनने, उच्चारण और बोलने का अभ्यास',
+
+      survival: 'ऑफ़लाइन सर्वाइवल पैक',
+      soundboard: 'अक्षर और मात्रा ध्वनि-पट',
+      shadow: 'शैडोइंग ट्रेनर',
+      mic: 'रिकॉर्ड करें और तुलना करें',
+
+      survivalDesc: 'यात्रा और रोज़मर्रा के 48 आवश्यक वाक्य। लक्ष्य भाषा आपकी हिंदी ⇄ बांग्ला दिशा के अनुसार बदलती है।',
+      soundDesc: 'यहाँ केवल सत्यापित एम्बेडेड अक्षर-ऑडियो वाले स्वर दिखते हैं। यह बोर्ड ऑनलाइन ऑडियो या TTS का सहारा नहीं लेता।',
+      shadowDesc: 'एक वाक्य सुनें, उसका पाठ छिपाएँ और ज़ोर से दोहराएँ।',
+      micDesc: 'आपकी रिकॉर्डिंग केवल इसी ब्राउज़र सत्र की RAM में रहती है। इसे कहीं अपलोड नहीं किया जाता।',
+
+      pronunciation: 'उच्चारण',
+      meaning: 'अर्थ',
+      offlineReady: 'ऑफ़लाइन तैयार ✓',
+      deviceTts: 'डिवाइस TTS',
+
+      playNormal: '▶ सामान्य',
+      playSlow: '🐢 धीमा',
+      bookmark: '☆ बुकमार्क',
+      bookmarked: '★ बुकमार्क किया',
+
+      play: '▶ चलाएँ',
+      previous: 'पिछला',
+      next: 'अगला',
+      hide: 'पाठ छिपाएँ (केवल सुनें)',
+      show: 'पाठ दिखाएँ',
+      repeat: 'अब बोलकर दोहराएँ!',
+
+      source: 'स्रोत',
+      survivalSource: 'सर्वाइवल पैक',
+      vocabSource: 'शब्दावली श्रेणियाँ',
+      dialogueSource: 'लघु संवाद',
+
+      category: 'श्रेणी',
+      allCategories: 'सभी श्रेणियाँ',
+      noItems: 'इस स्रोत के लिए अभी कोई सामग्री उपलब्ध नहीं है।',
+      noTiles: 'कोई मेल खाती एम्बेडेड अक्षर-ऑडियो क्लिप नहीं मिली। बोर्ड केवल सत्यापित कुंजियाँ दिखाता है।',
+      verifiedOnly: 'केवल सत्यापित ऑफ़लाइन क्लिप',
+
+      compare: 'न्यूनतम ध्वनि-अंतर तुलना',
+      pairHint: 'ध्वनियों की तुलना के लिए A और B को बार-बार दबाएँ।',
+      compareA: 'बटन A',
+      compareB: 'बटन B',
+      hindiCompare: 'हिंदी तुलना',
+
+      micTitle: 'स्थानीय माइक्रोफ़ोन रिकॉर्डिंग',
+      record: '🎙 रिकॉर्ड (अधिकतम 8 सेकंड)',
+      stop: '⏹ रोकें',
+      playRecording: '▶ मेरी रिकॉर्डिंग सुनें',
+      playTarget: '🔊 लक्ष्य ध्वनि',
+
+      micUnavailable: 'इस ब्राउज़र संदर्भ में माइक्रोफ़ोन रिकॉर्डिंग उपलब्ध नहीं है। file:// पेज या ब्लॉक की गई अनुमति इसका कारण हो सकती है। स्टूडियो के बाकी भाग काम करते रहेंगे।',
+      micPermission: 'माइक्रोफ़ोन की अनुमति नहीं मिली या रिकॉर्डिंग शुरू नहीं हो सकी। कोई ऑडियो अपलोड नहीं हुआ।',
+      recording: 'रिकॉर्डिंग… 8 सेकंड पर अपने-आप रुक जाएगी।',
+      recorded: 'रिकॉर्डिंग स्थानीय मेमोरी में तैयार है।',
+      noRecording: 'उच्चारण की तुलना के लिए एक छोटा नमूना रिकॉर्ड करें।',
+
+      voiceStatus: 'ऑफ़लाइन आवाज़ की तैयारी',
+      alphabetClips: 'एम्बेडेड अक्षर / मात्रा क्लिप',
+      survivalClips: 'एम्बेडेड सर्वाइवल वाक्य क्लिप',
+      hiVoices: 'स्थानीय हिंदी आवाज़ें',
+      bnVoices: 'स्थानीय बांग्ला आवाज़ें',
+
+      windows: 'Windows',
+      android: 'Android',
+
+      fullReady: 'पूरा वाक्य-पैक एम्बेडेड है — ऑफ़लाइन ऑडियो तैयार है।',
+      partialReady: 'आंशिक ऑफ़लाइन समर्थन: अक्षर क्लिप शामिल हैं; बिना क्लिप वाले वाक्यों के लिए डिवाइस की स्थानीय आवाज़ चाहिए।',
+      noAlphabet: 'अक्षर क्लिप नहीं मिलीं। जाँचें कि Option A का एम्बेडेड ऑडियो मैप लोड हुआ है।',
+      currentDevice: 'नीचे दी गई आवाज़ों की संख्या केवल इस ब्राउज़र / डिवाइस की है; दूसरे डिवाइस को उसी पर जाँचना होगा।',
+
+      target: 'लक्ष्य भाषा',
+
+      groups: {
+        greeting: 'अभिवादन',
+        courtesy: 'विनम्रता',
+        basic: 'मूल बातें',
+        'food-and-drink': 'खाना-पीना',
+        shopping: 'खरीदारी',
+        directions: 'दिशा',
+        safety: 'सुरक्षा',
+        emergency: 'आपातकाल',
+        travel: 'यात्रा',
+        communication: 'बातचीत',
+        numbers: 'संख्याएँ',
+        time: 'समय'
+      },
+
+      normalSpeed: 'सामान्य गति',
+      unavailable: 'उपलब्ध नहीं',
+      languageHi: 'हिंदी',
+      languageBn: 'बांग्ला',
+
+      alphabetTitleBn: 'बांग्ला अक्षरांश, चिह्न और संयुक्ताक्षर',
+      alphabetTitleHi: 'हिंदी स्वर, ध्वनि-अंतर और संयुक्ताक्षर',
+
+      vowelGroup: 'स्वर',
+      contrastGroup: 'दंत्य / मूर्धन्य अंतर',
+      sibilantGroup: 'ऊष्म ध्वनियाँ',
+      conjunctGroup: 'संयुक्ताक्षर',
+      signsGroup: 'विशेष अक्षर और चिह्न',
+
+      stateError: 'यह सुविधा अभी उपलब्ध नहीं है।',
+      noVocab: 'Option B की शब्दावली अभी उपलब्ध नहीं है।',
+      noDialogues: 'Option B के लघु संवाद अभी उपलब्ध नहीं हैं।'
+    },
+
+    bn: {
+      title: 'অডিও ও শ্যাডোয়িং স্টুডিও',
+      subtitle: 'অফলাইন শোনা, উচ্চারণ ও বলার অনুশীলন',
+
+      survival: 'অফলাইন সারভাইভাল প্যাক',
+      soundboard: 'সিলেবল ও মাত্রা সাউন্ড বোর্ড',
+      shadow: 'শ্যাডোয়িং ট্রেনার',
+      mic: 'রেকর্ড ও তুলনা',
+
+      survivalDesc: 'ভ্রমণ ও দৈনন্দিন জীবনের ৪৮টি জরুরি বাক্য। বাংলা ⇄ হিন্দি দিক অনুযায়ী লক্ষ্য ভাষা বদলায়।',
+      soundDesc: 'শুধু যাচাই করা এমবেডেড বর্ণ-অডিও এখানে দেখানো হয়। এই বোর্ড অনলাইন অডিও বা TTS ব্যবহার করে না।',
+      shadowDesc: 'একটি বাক্য শুনুন, লেখা লুকিয়ে রাখুন, তারপর জোরে পুনরাবৃত্তি করুন।',
+      micDesc: 'আপনার রেকর্ডিং শুধু এই ব্রাউজার সেশনের RAM-এ থাকে। কোথাও আপলোড করা হয় না।',
+
+      pronunciation: 'উচ্চারণ',
+      meaning: 'অর্থ',
+      offlineReady: 'অফলাইন প্রস্তুত ✓',
+      deviceTts: 'ডিভাইস TTS',
+
+      playNormal: '▶ স্বাভাবিক',
+      playSlow: '🐢 ধীরে',
+      bookmark: '☆ বুকমার্ক',
+      bookmarked: '★ বুকমার্ক করা',
+
+      play: '▶ চালান',
+      previous: 'আগেরটি',
+      next: 'পরেরটি',
+      hide: 'লেখা লুকান (শুধু শুনুন)',
+      show: 'লেখা দেখান',
+      repeat: 'এবার মুখে বলুন!',
+
+      source: 'উৎস',
+      survivalSource: 'সারভাইভাল প্যাক',
+      vocabSource: 'শব্দভান্ডারের বিভাগ',
+      dialogueSource: 'ছোট সংলাপ',
+
+      category: 'বিভাগ',
+      allCategories: 'সব বিভাগ',
+      noItems: 'এই উৎসে এখনো কোনো উপাদান নেই।',
+      noTiles: 'মিল থাকা এমবেডেড বর্ণ-অডিও পাওয়া যায়নি। বোর্ডে শুধু যাচাই করা কী দেখানো হয়।',
+      verifiedOnly: 'শুধু যাচাই করা অফলাইন ক্লিপ',
+
+      compare: 'ন্যূনতম ধ্বনি-তুলনা প্লেয়ার',
+      pairHint: 'ধ্বনি তুলনা করতে A এবং B বারবার চাপুন।',
+      compareA: 'বোতাম A',
+      compareB: 'বোতাম B',
+      hindiCompare: 'হিন্দি তুলনা',
+
+      micTitle: 'স্থানীয় মাইক্রোফোন রেকর্ডিং',
+      record: '🎙 রেকর্ড (সর্বোচ্চ ৮ সেকেন্ড)',
+      stop: '⏹ থামান',
+      playRecording: '▶ আমার রেকর্ডিং চালান',
+      playTarget: '🔊 লক্ষ্য অডিও',
+
+      micUnavailable: 'এই ব্রাউজার পরিবেশে মাইক্রোফোন রেকর্ডিং নেই। file:// পৃষ্ঠা বা বন্ধ অনুমতি এর কারণ হতে পারে। স্টুডিওর অন্য অংশ কাজ করবে।',
+      micPermission: 'মাইক্রোফোনের অনুমতি মেলেনি বা রেকর্ডিং শুরু করা যায়নি। কোনো অডিও আপলোড হয়নি।',
+      recording: 'রেকর্ড হচ্ছে… ৮ সেকেন্ডে নিজে থেকে থামবে।',
+      recorded: 'রেকর্ডিং স্থানীয় মেমরিতে প্রস্তুত।',
+      noRecording: 'উচ্চারণ তুলনা করতে একটি ছোট নমুনা রেকর্ড করুন।',
+
+      voiceStatus: 'অফলাইন ভয়েস প্রস্তুতি',
+      alphabetClips: 'এমবেডেড বর্ণ / মাত্রা ক্লিপ',
+      survivalClips: 'এমবেডেড সারভাইভাল বাক্য ক্লিপ',
+      hiVoices: 'স্থানীয় হিন্দি ভয়েস',
+      bnVoices: 'স্থানীয় বাংলা ভয়েস',
+
+      windows: 'Windows',
+      android: 'Android',
+
+      fullReady: 'সম্পূর্ণ বাক্য-প্যাক এমবেড করা আছে — অফলাইন অডিও প্রস্তুত।',
+      partialReady: 'আংশিক অফলাইন সুবিধা: বর্ণের ক্লিপ আছে; যেসব বাক্যের ক্লিপ নেই সেগুলির জন্য ডিভাইসের স্থানীয় ভয়েস দরকার।',
+      noAlphabet: 'বর্ণের ক্লিপ পাওয়া যায়নি। Option A-এর এমবেডেড অডিও ম্যাপ লোড হয়েছে কি না দেখুন।',
+      currentDevice: 'নিচের ভয়েসের সংখ্যা শুধু এই ব্রাউজার / ডিভাইসের; অন্য ডিভাইস সেই ডিভাইসেই পরীক্ষা করতে হবে।',
+
+      target: 'লক্ষ্য ভাষা',
+
+      groups: {
+        greeting: 'শুভেচ্ছা',
+        courtesy: 'ভদ্রতা',
+        basic: 'প্রাথমিক',
+        'food-and-drink': 'খাবার ও পানীয়',
+        shopping: 'কেনাকাটা',
+        directions: 'দিকনির্দেশ',
+        safety: 'নিরাপত্তা',
+        emergency: 'জরুরি অবস্থা',
+        travel: 'ভ্রমণ',
+        communication: 'যোগাযোগ',
+        numbers: 'সংখ্যা',
+        time: 'সময়'
+      },
+
+      normalSpeed: 'স্বাভাবিক গতি',
+      unavailable: 'পাওয়া যায়নি',
+      languageHi: 'হিন্দি',
+      languageBn: 'বাংলা',
+
+      alphabetTitleBn: 'বাংলা সিলেবল, চিহ্ন ও যুক্তাক্ষর',
+      alphabetTitleHi: 'হিন্দি স্বরবর্ণ, ধ্বনি-তুলনা ও যুক্তাক্ষর',
+
+      vowelGroup: 'স্বরবর্ণ',
+      contrastGroup: 'দন্ত্য / মূর্ধন্য ধ্বনি',
+      sibilantGroup: 'শিসধ্বনি',
+      conjunctGroup: 'যুক্তাক্ষর',
+      signsGroup: 'বিশেষ বর্ণ ও চিহ্ন',
+
+      stateError: 'এই সুবিধাটি এখন পাওয়া যাচ্ছে না।',
+      noVocab: 'Option B-এর শব্দভান্ডার এখনো পাওয়া যায়নি।',
+      noDialogues: 'Option B-এর ছোট সংলাপ এখনো পাওয়া যায়নি।'
+    }
+  };
+
+  var uiState = {
+    mode: 'survival',
+    targetLang: 'hi',
+    uiLang: 'en',
+    direction: 'bn-hi',
+
+    pairIndex: 0,
+
+    shadowSource: 'survival',
+    vocabCategory: 'all',
+    shadowIndex: 0,
+
+    hideText: false,
+    repeatPrompt: false,
+
+    soundTiles: [],
+    soundPairs: [],
+
+    recording: false,
+    recorder: null,
+    recorderStream: null,
+    recorderTimer: 0,
+
+    recordedUrl: '',
+    recordedBlob: null,
+    micNotice: '',
+
+    mounted: false
+  };
+
+  function tr(key) {
+    var dict = TEXT[uiState.uiLang] || TEXT.en;
+
+    return dict[key] != null
+      ? dict[key]
+      : (TEXT.en[key] != null ? TEXT.en[key] : key);
+  }
+
+  function categoryText(category) {
+    var dict = (TEXT[uiState.uiLang] || TEXT.en).groups || {};
+
+    return dict[category] || String(category || '').replace(/[-_]/g, ' ');
+  }
+
+  function getActiveRows() {
+    return SURVIVAL_WORDS.filter(function (entry) {
+      return entry.lang === uiState.targetLang;
+    });
+  }
+
+  /* ========================================================================
+   * B. OFFLINE SOUND BOARD DEFINITIONS.
+   *
+   * The exact key is checked against embeddedAlphabetAudio before rendering.
+   * Missing keys are omitted rather than replaced with generated speech.
+   * ====================================================================== */
+
+  var BN_TILES = [
+    { key: 'কা', pron: 'kā', hi: 'का', group: 'vowels' },
+    { key: 'কি', pron: 'ki', hi: 'कि', group: 'vowels' },
+    { key: 'কী', pron: 'kī', hi: 'की', group: 'vowels' },
+    { key: 'কু', pron: 'ku', hi: 'कु', group: 'vowels' },
+    { key: 'কূ', pron: 'kū', hi: 'कू', group: 'vowels' },
+    { key: 'কৃ', pron: 'kri', hi: 'कृ', group: 'vowels' },
+    { key: 'কে', pron: 'ke', hi: 'के', group: 'vowels' },
+    { key: 'কৈ', pron: 'koi', hi: 'कै', group: 'vowels' },
+    { key: 'কো', pron: 'ko', hi: 'को', group: 'vowels' },
+    { key: 'কৌ', pron: 'kou', hi: 'कौ', group: 'vowels' },
+    { key: 'ক্', pron: 'k (halant)', hi: 'क्', group: 'vowels' },
+
+    { key: 'ড়', pron: 'ṛ', hi: 'ड़', group: 'signs' },
+    { key: 'ঢ়', pron: 'ṛh', hi: 'ढ़', group: 'signs' },
+    { key: 'য়', pron: 'ẏ / y', hi: 'य़', group: 'signs' },
+    { key: 'ৎ', pron: 'ৎ (khôṇḍô tô)', hi: 'त्', group: 'signs' },
+    { key: 'ং', pron: 'ṅ / ng', hi: 'ं', group: 'signs' },
+    { key: 'ঃ', pron: 'ḥ', hi: 'ः', group: 'signs' },
+    { key: 'ঁ', pron: 'nasal sign', hi: 'ँ', group: 'signs' },
+
+    { key: 'ক্ষ', pron: 'kkhô / kṣô', hi: 'क्ष', group: 'conjuncts' },
+    { key: 'ত্র', pron: 'trô', hi: 'त्र', group: 'conjuncts' },
+    { key: 'জ্ঞ', pron: 'ggô / jñô', hi: 'ज्ञ', group: 'conjuncts' }
+  ];
+
+  var HI_TILES = [
+    { key: 'अ', pron: 'a', hi: 'अ', group: 'vowels' },
+    { key: 'आ', pron: 'ā', hi: 'आ', group: 'vowels' },
+    { key: 'इ', pron: 'i', hi: 'इ', group: 'vowels' },
+    { key: 'ई', pron: 'ī', hi: 'ई', group: 'vowels' },
+    { key: 'उ', pron: 'u', hi: 'उ', group: 'vowels' },
+    { key: 'ऊ', pron: 'ū', hi: 'ऊ', group: 'vowels' },
+    { key: 'ऋ', pron: 'ṛ', hi: 'ऋ', group: 'vowels' },
+    { key: 'ए', pron: 'e', hi: 'ए', group: 'vowels' },
+    { key: 'ऐ', pron: 'ai', hi: 'ऐ', group: 'vowels' },
+    { key: 'ओ', pron: 'o', hi: 'ओ', group: 'vowels' },
+    { key: 'औ', pron: 'au', hi: 'औ', group: 'vowels' },
+
+    { key: 'त', pron: 'ta (dental)', hi: 'ত', group: 'contrasts' },
+    { key: 'ट', pron: 'ṭa (retroflex)', hi: 'ট', group: 'contrasts' },
+    { key: 'थ', pron: 'tha (dental)', hi: 'থ', group: 'contrasts' },
+    { key: 'ठ', pron: 'ṭha (retroflex)', hi: 'ঠ', group: 'contrasts' },
+    { key: 'द', pron: 'da (dental)', hi: 'দ', group: 'contrasts' },
+    { key: 'ड', pron: 'ḍa (retroflex)', hi: 'ড', group: 'contrasts' },
+    { key: 'ध', pron: 'dha (dental)', hi: 'ধ', group: 'contrasts' },
+    { key: 'ढ', pron: 'ḍha (retroflex)', hi: 'ঢ', group: 'contrasts' },
+
+    { key: 'श', pron: 'śa', hi: 'শ', group: 'sibilants' },
+    { key: 'ष', pron: 'ṣa', hi: 'ষ', group: 'sibilants' },
+    { key: 'स', pron: 'sa', hi: 'স', group: 'sibilants' },
+
+    { key: 'क्ष', pron: 'kṣa', hi: 'ক্ষ', group: 'conjuncts' },
+    { key: 'त्र', pron: 'tra', hi: 'ত্র', group: 'conjuncts' },
+    { key: 'ज्ञ', pron: 'jña', hi: 'জ্ঞ', group: 'conjuncts' }
+  ];
+
+  var BN_PAIRS = [
+    ['কি', 'কী'],
+    ['কু', 'কূ'],
+    ['ড়', 'ঢ়'],
+    ['ং', 'ঁ'],
+    ['ক্ষ', 'জ্ঞ']
+  ];
+
+  var HI_PAIRS = [
+    ['त', 'ट'],
+    ['थ', 'ठ'],
+    ['द', 'ड'],
+    ['ध', 'ढ'],
+    ['श', 'ष'],
+    ['ष', 'स']
+  ];
+
+  function verifiedSoundTiles(lang) {
+    var source = lang === 'bn' ? BN_TILES : HI_TILES;
+
+    return source.filter(function (tile) {
+      return !!findAlphabetClip(lang, tile.key);
+    });
+  }
+
+  function playAlphabetTile(lang, key) {
+    var clip = findAlphabetClip(lang, key);
+
+    if (!clip) {
+      return {
+        ok: false,
+        mode: 'embedded',
+        reason: 'clip-not-found'
+      };
+    }
+
+    return playEmbeddedPayload(clip, 1);
+  }
+
+  function soundGroupLabel(group) {
+    if (group === 'vowels') return tr('vowelGroup');
+    if (group === 'contrasts') return tr('contrastGroup');
+    if (group === 'sibilants') return tr('sibilantGroup');
+    if (group === 'conjuncts') return tr('conjunctGroup');
+
+    return tr('signsGroup');
+  }
+
+  /* ========================================================================
+   * C. VOCABULARY AND DIALOGUE ADAPTERS.
+   *
+   * These adapters tolerate common Option B VocabData structures without
+   * modifying the source data.
+   * ====================================================================== */
+
+  function vocabData() {
+    return B && B.VocabData ? B.VocabData : null;
+  }
+
+  function normaliseVocabItem(item, index) {
+    if (typeof item === 'string' || typeof item === 'number') {
+      return {
+        id: 'vocab-' + index,
+        text: String(item),
+        counterpart: '',
+        pron: '',
+        category: 'general',
+        title: ''
+      };
+    }
+
+    if (!item || typeof item !== 'object') return null;
+
+    var target = uiState.targetLang;
+    var other = target === 'hi' ? 'bn' : 'hi';
+
+    var translations = item.translations && typeof item.translations === 'object'
+      ? item.translations
+      : {};
+
+    var targetText = pickValue(
+      item,
+      target === 'hi'
+        ? ['hi', 'hindi', 'hindiText', 'hindiWord', 'hindi_text']
+        : ['bn', 'bangla', 'bengali', 'banglaText', 'bengaliText', 'bnText']
+    );
+
+    if (!targetText) {
+      targetText = pickValue(
+        translations,
+        [target, target === 'hi' ? 'hindi' : 'bangla', target === 'hi' ? 'bn' : 'hi']
+      );
+    }
+
+    var fallback = pickValue(item, [
+      'text',
+      'word',
+      'term',
+      'phrase',
+      'sentence',
+      'native',
+      'name',
+      'title',
+      'label'
+    ]);
+
+    if (!targetText) targetText = fallback;
+
+    var counterpart = pickValue(
+      item,
+      other === 'hi'
+        ? ['hi', 'hindi', 'hindiText', 'hindiWord', 'hindi_text']
+        : ['bn', 'bangla', 'bengali', 'banglaText', 'bengaliText', 'bnText']
+    );
+
+    if (!counterpart) {
+      counterpart = pickValue(
+        translations,
+        [other, other === 'hi' ? 'hindi' : 'bangla']
+      );
+    }
+
+    if (!counterpart) {
+      counterpart = pickValue(item, [
+        'translation',
+        'translated',
+        'meaning',
+        'english',
+        'en'
+      ]);
+    }
+
+    var pron = pickValue(
+      item,
+      target === 'hi'
+        ? [
+            'hiPron',
+            'hindiPron',
+            'pronHi',
+            'pronunciationHi',
+            'pronunciation',
+            'pron',
+            'transliteration'
+          ]
+        : [
+            'bnPron',
+            'banglaPron',
+            'bengaliPron',
+            'pronBn',
+            'pronunciationBn',
+            'pronunciation',
+            'pron',
+            'transliteration'
+          ]
+    );
+
+    var cat = item.category != null
+      ? item.category
+      : (item.categoryId != null ? item.categoryId : item.group);
+
+    if (cat && typeof cat === 'object') {
+      cat = pickValue(cat, ['id', 'key', 'name', 'label', 'title']);
+    }
+
+    return {
+      id: String(item.id != null ? item.id : 'vocab-' + index),
+      text: targetText || '',
+      counterpart: counterpart || '',
+      pron: pron || '',
+      category: String(cat || 'general'),
+      title: pickValue(item, ['title', 'name'])
+    };
+  }
+
+  function normaliseDialogueItems(dialogues) {
+    var rows = [];
+
+    asArray(dialogues).forEach(function (dialogue, dIndex) {
+      if (dialogue == null) return;
+
+      if (typeof dialogue === 'string') {
+        rows.push({
+          id: 'dialogue-' + dIndex,
+          text: dialogue,
+          counterpart: '',
+          pron: '',
+          category: 'dialogue',
+          title: ''
+        });
+
+        return;
+      }
+
+      if (typeof dialogue !== 'object') return;
+
+      var title = pickValue(dialogue, [
+        'title',
+        'name',
+        'topic',
+        'label'
+      ]);
+
+      var lines = dialogue.lines ||
+        dialogue.turns ||
+        dialogue.messages ||
+        dialogue.dialogue;
+
+      if (Array.isArray(lines)) {
+        lines.forEach(function (line, lineIndex) {
+          var n = normaliseVocabItem(line, dIndex + '-' + lineIndex);
+
+          if (n && n.text) {
+            n.id = 'dialogue-' + dIndex + '-' + lineIndex;
+            n.category = 'dialogue';
+            n.title = title;
+            n.speaker = pickValue(line, ['speaker', 'role', 'person']);
+
+            rows.push(n);
+          }
+        });
+      } else {
+        var one = normaliseVocabItem(dialogue, dIndex);
+
+        if (one && one.text) {
+          one.id = 'dialogue-' + dIndex;
+          one.category = 'dialogue';
+          one.title = title;
+
+          rows.push(one);
+        }
+      }
+    });
+
+    return rows;
+  }
+
+  function getVocabRows() {
+    var data = vocabData();
+
+    if (!data || !data.words) return [];
+
+    return asArray(data.words)
+      .map(normaliseVocabItem)
+      .filter(function (r) {
+        return r && r.text;
+      });
+  }
+
+  function getShadowRows() {
+    if (uiState.shadowSource === 'survival') {
+      return getActiveRows().map(function (entry) {
+        return {
+          id: entry.id,
+          text: entry.text,
+          counterpart: entry.counterpart,
+          pron: entry.pron,
+          category: entry.category,
+          title: ''
+        };
+      });
+    }
+
+    if (uiState.shadowSource === 'dialogues') {
+      var d = vocabData();
+
+      return d && d.dialogues
+        ? normaliseDialogueItems(d.dialogues)
+        : [];
+    }
+
+    return getVocabRows();
+  }
+
+  function getCategoryOptions() {
+    var data = vocabData();
+    var options = [];
+
+    if (data && data.categories) {
+      asArray(data.categories).forEach(function (cat) {
+        if (typeof cat === 'string' || typeof cat === 'number') {
+          options.push(String(cat));
+        } else if (cat && typeof cat === 'object') {
+          options.push(
+            pickValue(cat, ['id', 'key', 'name', 'label', 'title']) || ''
+          );
+        }
+      });
+    }
+
+    getVocabRows().forEach(function (row) {
+      if (row.category) options.push(row.category);
+    });
+
+    var seen = {};
+
+    return options.filter(function (v) {
+      var key = String(v).toLowerCase();
+
+      if (!v || seen[key]) return false;
+
+      seen[key] = true;
+      return true;
+    });
+  }
+
+  function filteredShadowRows() {
+    var rows = getShadowRows();
+
+    if (
+      uiState.shadowSource === 'vocab' &&
+      uiState.vocabCategory !== 'all'
+    ) {
+      rows = rows.filter(function (r) {
+        return String(r.category).toLowerCase() ===
+          String(uiState.vocabCategory).toLowerCase();
+      });
+    }
+
+    return rows;
+  }
+
+  /* ========================================================================
+   * Shared speech action.
+   *
+   * The user gesture calls bridge.speak immediately. Slow mode temporarily
+   * changes #speechRateSelect to 0.78 and restores the original selection.
+   * ====================================================================== */
+
+  function speakText(text, lang, slow) {
+    installSpeakBridge();
+
+    var bridge = APP.bridge;
+
+    if (!bridge || typeof bridge.speak !== 'function') {
+      return { ok: false, mode: 'unavailable' };
+    }
+
+    var langCode = lang === 'hi' ? 'hi-IN' : 'bn-IN';
+
+    if (!slow) {
+      try {
+        return bridge.speak(text, langCode);
+      } catch (err) {
+        return { ok: false, error: err };
+      }
+    }
+
+    var select = document.getElementById('speechRateSelect');
+    var oldValue = select ? select.value : '';
+    var oldOverride = currentRateOverride;
+    var temporaryOption = null;
+
+    currentRateOverride = 0.78;
+
+    if (select) {
+      var hasOption = Array.prototype.some.call(
+        select.options || [],
+        function (o) {
+          return Math.abs(parseFloat(o.value) - 0.78) < 0.005;
+        }
+      );
+
+      if (!hasOption && typeof Option !== 'undefined') {
+        temporaryOption = new Option('0.78', '0.78');
+        select.add(temporaryOption);
+      }
+
+      select.value = '0.78';
+
+      try {
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      } catch (_) {}
+    }
+
+    var result;
+
+    try {
+      /* The speech action remains inside the original tap call stack. */
+      result = bridge.speak(text, langCode);
+    } catch (err) {
+      result = { ok: false, error: err };
+    } finally {
+      if (select) {
+        select.value = oldValue;
+
+        try {
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        } catch (_) {}
+
+        if (temporaryOption && temporaryOption.parentNode) {
+          temporaryOption.parentNode.removeChild(temporaryOption);
+        }
+      }
+
+      currentRateOverride = oldOverride;
+    }
+
+    return result;
+  }
+
+  /* ========================================================================
+   * D. CSS — every selector is namespaced with .v3c-*.
+   * ====================================================================== */
+
+  var CSS_TEXT = [
+    '.v3c-audio-studio{color:var(--v2-text,#20232a);font:inherit;width:100%;box-sizing:border-box}',
+    '.v3c-audio-studio *{box-sizing:border-box}',
+    '.v3c-header{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px;margin:4px 0 14px}',
+    '.v3c-title{font-size:1.22rem;font-weight:750;line-height:1.25;margin:0}',
+    '.v3c-subtitle{font-size:.9rem;opacity:.72;margin:5px 0 0}',
+    '.v3c-target{font-size:.84rem;border:1px solid var(--v2-border,#d7dce2);border-radius:999px;padding:6px 10px;white-space:nowrap}',
+
+    '.v3c-modebar{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0 16px}',
+    '.v3c-pill{appearance:none;border:1px solid var(--v2-border,#d7dce2);background:var(--v2-card,#fff);color:inherit;border-radius:999px;padding:8px 12px;font:inherit;font-size:.88rem;cursor:pointer}',
+    '.v3c-pill[aria-pressed="true"]{background:var(--v2-primary,#315da8);border-color:var(--v2-primary,#315da8);color:#fff}',
+
+    '.v3c-intro{font-size:.9rem;opacity:.8;margin:0 0 12px;line-height:1.5}',
+    '.v3c-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:10px}',
+    '.v3c-card{border:1px solid var(--v2-border,#d7dce2);background:var(--v2-card,#fff);border-radius:13px;padding:13px;min-width:0}',
+    '.v3c-cardtop{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}',
+    '.v3c-word{font-size:1.45rem;font-weight:750;line-height:1.35;overflow-wrap:anywhere}',
+    '.v3c-cat{font-size:.74rem;opacity:.68;margin-top:3px}',
+
+    '.v3c-badge{display:inline-flex;align-items:center;border-radius:999px;padding:4px 7px;font-size:.7rem;font-weight:700;white-space:nowrap;background:#e7f5eb;color:#176b36}',
+    '.v3c-badge-amber{background:#fff3d8;color:#845b00}',
+
+    '.v3c-detail{font-size:.86rem;line-height:1.45;margin-top:8px;overflow-wrap:anywhere}',
+    '.v3c-muted{opacity:.68}',
+    '.v3c-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}',
+
+    '.v3c-btn{appearance:none;border:1px solid var(--v2-border,#d7dce2);background:var(--v2-button,#f5f7fa);color:inherit;border-radius:9px;padding:8px 10px;font:inherit;font-size:.84rem;cursor:pointer;min-height:36px}',
+    '.v3c-btn-primary{background:var(--v2-primary,#315da8);border-color:var(--v2-primary,#315da8);color:#fff}',
+    '.v3c-btn:disabled{opacity:.45;cursor:not-allowed}',
+
+    '.v3c-sectiontitle{font-size:1rem;font-weight:750;margin:15px 0 9px}',
+    '.v3c-soundgroups{display:grid;gap:14px}',
+    '.v3c-soundgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:7px}',
+
+    '.v3c-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:83px;text-align:center;border:1px solid var(--v2-border,#d7dce2);background:var(--v2-card,#fff);border-radius:11px;padding:8px 5px;color:inherit;cursor:pointer}',
+    '.v3c-tileglyph{font-size:1.5rem;font-weight:750;line-height:1.2}',
+    '.v3c-tilepron{font-size:.75rem;opacity:.8}',
+    '.v3c-tilecompare{font-size:.72rem;opacity:.65}',
+
+    '.v3c-pair{border:1px solid var(--v2-border,#d7dce2);border-radius:13px;padding:13px;margin-top:14px;background:var(--v2-card,#fff)}',
+    '.v3c-pairbuttons{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}',
+    '.v3c-pairbutton{min-height:80px;border:1px solid var(--v2-border,#d7dce2);border-radius:10px;background:var(--v2-button,#f5f7fa);color:inherit;font:inherit;cursor:pointer}',
+    '.v3c-pairglyph{display:block;font-size:1.8rem;font-weight:750}',
+    '.v3c-pairpron{display:block;font-size:.76rem;opacity:.72;margin-top:3px}',
+
+    '.v3c-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}',
+    '.v3c-select{border:1px solid var(--v2-border,#d7dce2);border-radius:9px;padding:8px 28px 8px 9px;background:var(--v2-card,#fff);color:inherit;font:inherit;max-width:100%}',
+
+    '.v3c-shadowcard{border:1px solid var(--v2-border,#d7dce2);border-radius:14px;background:var(--v2-card,#fff);padding:18px;text-align:center;min-height:190px;display:flex;flex-direction:column;justify-content:center;align-items:center}',
+    '.v3c-shadowword{font-size:clamp(1.5rem,4vw,2.2rem);font-weight:800;line-height:1.5;overflow-wrap:anywhere}',
+    '.v3c-repeat{margin-top:12px;font-weight:800;color:var(--v2-primary,#315da8);font-size:1.05rem}',
+    '.v3c-counter{font-size:.8rem;opacity:.65;margin-top:10px}',
+
+    '.v3c-notice{border:1px solid var(--v2-border,#d7dce2);border-radius:10px;padding:10px 12px;font-size:.86rem;line-height:1.45;margin:10px 0;background:var(--v2-soft,#f7f8fa)}',
+    '.v3c-notice-amber{border-color:#e5c77d;background:#fff8e8;color:#684a0a}',
+
+    '.v3c-microw{display:flex;flex-wrap:wrap;gap:8px;align-items:center}',
+    '.v3c-status{font-size:.83rem;line-height:1.5;margin-top:8px;min-height:1.2em}',
+
+    '.v3c-diagnostics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:9px}',
+    '.v3c-diagnostic{border:1px solid var(--v2-border,#d7dce2);border-radius:11px;padding:11px;background:var(--v2-card,#fff)}',
+    '.v3c-diagnostic strong{display:block;font-size:.88rem}',
+    '.v3c-diagnostic span{font-size:.85rem;display:block;margin-top:5px}',
+
+    '.v3c-readiness{display:flex;gap:8px;align-items:flex-start;font-size:.84rem;line-height:1.4;margin-top:9px}',
+    '.v3c-dot{width:9px;height:9px;border-radius:50%;flex:0 0 9px;margin-top:4px;background:#d49a20}',
+    '.v3c-dot-green{background:#26934f}',
+    '.v3c-footerhint{font-size:.78rem;opacity:.68;margin-top:9px;line-height:1.4}',
+
+    '@media(max-width:520px){.v3c-pill{font-size:.81rem;padding:7px 9px}.v3c-card{padding:11px}.v3c-word{font-size:1.3rem}}'
+  ].join('\n');
+
+  function ensureStyles() {
+    if (document.getElementById('v3c-audio-studio-style')) return;
+
+    var style = document.createElement('style');
+
+    style.id = 'v3c-audio-studio-style';
+    style.type = 'text/css';
+    style.textContent = CSS_TEXT;
+
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  /* ========================================================================
+   * E. UI RENDERING.
+   * Dynamic Option B content is escaped before being inserted into the DOM.
+   * ====================================================================== */
+
+  var host = null;
+  var clickHandler = null;
+  var changeHandler = null;
+
+  function renderModeBar() {
+    var modes = [
+      ['survival', 'survival'],
+      ['soundboard', 'soundboard'],
+      ['shadow', 'shadow'],
+      ['mic', 'mic']
+    ];
+
+    return '<nav class="v3c-modebar" aria-label="' +
+      escapeHTML(tr('title')) + '">' +
+
+      modes.map(function (m) {
+        return '<button type="button" class="v3c-pill" ' +
+          'data-action="mode" data-mode="' + m[0] + '" ' +
+          'aria-pressed="' + (uiState.mode === m[0] ? 'true' : 'false') + '">' +
+          escapeHTML(tr(m[1])) +
+          '</button>';
+      }).join('') +
+
+      '</nav>';
+  }
+
+  function renderHeader() {
+    var langLabel = uiState.targetLang === 'hi'
+      ? tr('languageHi')
+      : tr('languageBn');
+
+    return '<header class="v3c-header">' +
+      '<div>' +
+        '<h2 class="v3c-title">' + escapeHTML(tr('title')) + '</h2>' +
+        '<p class="v3c-subtitle">' + escapeHTML(tr('subtitle')) + '</p>' +
+      '</div>' +
+      '<div class="v3c-target">' +
+        escapeHTML(tr('target')) +
+        ': <strong>' + escapeHTML(langLabel) + '</strong>' +
+      '</div>' +
+      '</header>';
+  }
+
+  /* ------------------------------------------------------------------------
+   * Mode 1 — Offline Survival Pack.
+   * ---------------------------------------------------------------------- */
+
+  function renderSurvival() {
+    var rows = getActiveRows();
+
+    var cards = rows.map(function (entry) {
+      var ready = !!ExtraAudio.clips[entry.lang + '|' + entry.text];
+
+      var saved = false;
+
+      try {
+        saved = !!(
+          C.bookmarks &&
+          typeof C.bookmarks.has === 'function' &&
+          C.bookmarks.has(entry.id)
+        );
+      } catch (_) {}
+
+      var meaning = entry.meaning[uiState.uiLang] || entry.meaning.en;
+
+      return '<article class="v3c-card" data-no-speech="true">' +
+
+        '<div class="v3c-cardtop">' +
+          '<div>' +
+            '<div class="v3c-word" lang="' + entry.lang + '">' +
+              escapeHTML(entry.text) +
+            '</div>' +
+            '<div class="v3c-cat">' +
+              escapeHTML(categoryText(entry.category)) +
+            '</div>' +
+          '</div>' +
+
+          '<span class="v3c-badge ' +
+            (ready ? '' : 'v3c-badge-amber') + '">' +
+            escapeHTML(ready ? tr('offlineReady') : tr('deviceTts')) +
+          '</span>' +
+        '</div>' +
+
+        '<div class="v3c-detail">' +
+          '<strong>' + escapeHTML(tr('pronunciation')) + ':</strong> ' +
+          escapeHTML(entry.pron) +
+        '</div>' +
+
+        '<div class="v3c-detail">' +
+          '<strong>' + escapeHTML(tr('meaning')) + ':</strong> ' +
+          escapeHTML(meaning) +
+        '</div>' +
+
+        '<div class="v3c-actions">' +
+
+          '<button type="button" class="v3c-btn v3c-btn-primary" ' +
+            'data-action="survival-play" data-id="' + escapeHTML(entry.id) + '">' +
+            escapeHTML(tr('playNormal')) +
+          '</button>' +
+
+          '<button type="button" class="v3c-btn" ' +
+            'data-action="survival-slow" data-id="' + escapeHTML(entry.id) + '">' +
+            escapeHTML(tr('playSlow')) +
+          '</button>' +
+
+          '<button type="button" class="v3c-btn" ' +
+            'data-action="bookmark" data-id="' + escapeHTML(entry.id) + '">' +
+            escapeHTML(saved ? tr('bookmarked') : tr('bookmark')) +
+          '</button>' +
+
+        '</div>' +
+      '</article>';
+    }).join('');
+
+    return '<p class="v3c-intro">' +
+      escapeHTML(tr('survivalDesc')) +
+      '</p>' +
+      '<div class="v3c-grid">' + cards + '</div>';
+  }
+
+  /* ------------------------------------------------------------------------
+   * Mode 2 — Offline Syllable & Matra Sound Board.
+   * ---------------------------------------------------------------------- */
+
+  function renderSoundboard() {
+    var lang = uiState.targetLang;
+
+    /* Only tiles whose exact embedded clip key exists are used. */
+    var allTiles = verifiedSoundTiles(lang);
+
+    uiState.soundTiles = allTiles;
+
+    var allowedKeys = {};
+
+    allTiles.forEach(function (tile) {
+      allowedKeys[tile.key] = tile;
+    });
+
+    var basePairs = lang === 'bn' ? BN_PAIRS : HI_PAIRS;
+
+    var pairs = basePairs
+      .filter(function (pair) {
+        return allowedKeys[pair[0]] && allowedKeys[pair[1]];
+      })
+      .map(function (pair) {
+        return [allowedKeys[pair[0]], allowedKeys[pair[1]]];
+      });
+
+    uiState.soundPairs = pairs;
+
+    if (uiState.pairIndex >= pairs.length) {
+      uiState.pairIndex = 0;
+    }
+
+    var groups = [
+      'vowels',
+      'contrasts',
+      'sibilants',
+      'signs',
+      'conjuncts'
+    ];
+
+    var grouped = groups.map(function (group) {
+      var items = allTiles.filter(function (tile) {
+        return tile.group === group;
+      });
+
+      if (!items.length) return '';
+
+      var tileHTML = items.map(function (tile) {
+        return '<button type="button" class="v3c-tile" ' +
+          'data-action="tile" ' +
+          'data-key="' + escapeHTML(tile.key) + '" ' +
+          'data-lang="' + lang + '" ' +
+          'aria-label="' + escapeHTML(tr('play') + ' ' + tile.key) + '">' +
+
+          '<span class="v3c-tileglyph" lang="' + lang + '">' +
+            escapeHTML(tile.key) +
+          '</span>' +
+
+          '<span class="v3c-tilepron">' +
+            escapeHTML(tile.pron) +
+          '</span>' +
+
+          '<span class="v3c-tilecompare">' +
+            escapeHTML(tr('hindiCompare')) + ': ' +
+            escapeHTML(tile.hi) +
+          '</span>' +
+
+        '</button>';
+      }).join('');
+
+      return '<section>' +
+        '<h3 class="v3c-sectiontitle">' +
+          escapeHTML(soundGroupLabel(group)) +
+        '</h3>' +
+        '<div class="v3c-soundgrid">' + tileHTML + '</div>' +
+      '</section>';
+    }).join('');
+
+    var pairHTML = '';
+
+    if (pairs.length) {
+      var pair = pairs[uiState.pairIndex];
+
+      pairHTML =
+        '<section class="v3c-pair">' +
+
+          '<h3 class="v3c-sectiontitle" style="margin-top:0">' +
+            escapeHTML(tr('compare')) +
+          '</h3>' +
+
+          '<p class="v3c-intro">' +
+            escapeHTML(tr('pairHint')) +
+          '</p>' +
+
+          '<div class="v3c-pairbuttons">' +
+
+            '<button type="button" class="v3c-pairbutton" ' +
+              'data-action="pair-play" data-side="0">' +
+              '<span class="v3c-pairglyph">' +
+                escapeHTML(pair[0].key) +
+              '</span>' +
+              '<span class="v3c-pairpron">' +
+                escapeHTML(tr('compareA')) + ' · ' +
+                escapeHTML(pair[0].pron) +
+              '</span>' +
+            '</button>' +
+
+            '<button type="button" class="v3c-pairbutton" ' +
+              'data-action="pair-play" data-side="1">' +
+              '<span class="v3c-pairglyph">' +
+                escapeHTML(pair[1].key) +
+              '</span>' +
+              '<span class="v3c-pairpron">' +
+                escapeHTML(tr('compareB')) + ' · ' +
+                escapeHTML(pair[1].pron) +
+              '</span>' +
+            '</button>' +
+
+          '</div>' +
+
+          '<div class="v3c-actions">' +
+
+            '<button type="button" class="v3c-btn" data-action="pair-prev">' +
+              escapeHTML(tr('previous')) +
+            '</button>' +
+
+            '<span class="v3c-counter">' +
+              (uiState.pairIndex + 1) + ' / ' + pairs.length +
+            '</span>' +
+
+            '<button type="button" class="v3c-btn" data-action="pair-next">' +
+              escapeHTML(tr('next')) +
+            '</button>' +
+
+          '</div>' +
+
+        '</section>';
+    }
+
+    return '<p class="v3c-intro">' +
+        escapeHTML(lang === 'bn' ? tr('alphabetTitleBn') : tr('alphabetTitleHi')) +
+        ' · ' + escapeHTML(tr('verifiedOnly')) +
+      '</p>' +
+
+      '<p class="v3c-intro">' +
+        escapeHTML(tr('soundDesc')) +
+      '</p>' +
+
+      (allTiles.length
+        ? '<div class="v3c-soundgroups">' + grouped + '</div>'
+        : '<div class="v3c-notice v3c-notice-amber">' +
+            escapeHTML(tr('noTiles')) +
+          '</div>') +
+
+      pairHTML;
+  }
+
+  /* ------------------------------------------------------------------------
+   * Mode 3 — Shadowing & Repeat Trainer.
+   * ---------------------------------------------------------------------- */
+
+  function renderShadow() {
+    var rows = filteredShadowRows();
+
+    if (uiState.shadowIndex >= rows.length) {
+      uiState.shadowIndex = Math.max(0, rows.length - 1);
+    }
+
+    if (uiState.shadowIndex < 0) {
+      uiState.shadowIndex = 0;
+    }
+
+    var sourceOptions = [
+      ['survival', tr('survivalSource')],
+      ['vocab', tr('vocabSource')],
+      ['dialogues', tr('dialogueSource')]
+    ].map(function (o) {
+      return '<option value="' + o[0] + '" ' +
+        (uiState.shadowSource === o[0] ? 'selected' : '') + '>' +
+        escapeHTML(o[1]) +
+      '</option>';
+    }).join('');
+
+    var categoryHTML = '';
+
+    if (uiState.shadowSource === 'vocab') {
+      var cats = getCategoryOptions();
+
+      categoryHTML =
+        '<label>' + escapeHTML(tr('category')) + ' ' +
+          '<select class="v3c-select" data-change="category">' +
+
+            '<option value="all">' +
+              escapeHTML(tr('allCategories')) +
+            '</option>' +
+
+            cats.map(function (cat) {
+              return '<option value="' + escapeHTML(cat) + '" ' +
+                (String(uiState.vocabCategory) === String(cat) ? 'selected' : '') +
+                '>' +
+                escapeHTML(categoryText(cat)) +
+              '</option>';
+            }).join('') +
+
+          '</select>' +
+        '</label>';
+    }
+
+    if (!rows.length) {
+      var missing =
+        uiState.shadowSource === 'vocab' && !getVocabRows().length
+          ? tr('noVocab')
+          : (
+              uiState.shadowSource === 'dialogues'
+                ? tr('noDialogues')
+                : tr('noItems')
+            );
+
+      return '<p class="v3c-intro">' +
+          escapeHTML(tr('shadowDesc')) +
+        '</p>' +
+
+        '<div class="v3c-controls">' +
+          '<label>' + escapeHTML(tr('source')) + ' ' +
+            '<select class="v3c-select" data-change="source">' +
+              sourceOptions +
+            '</select>' +
+          '</label>' +
+          categoryHTML +
+        '</div>' +
+
+        '<div class="v3c-notice">' +
+          escapeHTML(missing) +
+        '</div>';
+    }
+
+    var item = rows[uiState.shadowIndex];
+
+    var text = uiState.hideText ? '••••••••' : item.text;
+    var counterpart = uiState.hideText ? '' : item.counterpart;
+
+    var prompt = uiState.repeatPrompt
+      ? '<div class="v3c-repeat">' + escapeHTML(tr('repeat')) + '</div>'
+      : '';
+
+    var details = !uiState.hideText && item.pron
+      ? '<div class="v3c-detail">' +
+          '<strong>' + escapeHTML(tr('pronunciation')) + ':</strong> ' +
+          escapeHTML(item.pron) +
+        '</div>'
+      : '';
+
+    if (!uiState.hideText && counterpart) {
+      details += '<div class="v3c-detail v3c-muted">' +
+        escapeHTML(counterpart) +
+      '</div>';
+    }
+
+    if (item.title) {
+      details += '<div class="v3c-detail v3c-muted">' +
+        escapeHTML(item.title) +
+        (item.speaker ? ' · ' + escapeHTML(item.speaker) : '') +
+      '</div>';
+    }
+
+    return '<p class="v3c-intro">' +
+        escapeHTML(tr('shadowDesc')) +
+      '</p>' +
+
+      '<div class="v3c-controls">' +
+        '<label>' + escapeHTML(tr('source')) + ' ' +
+          '<select class="v3c-select" data-change="source">' +
+            sourceOptions +
+          '</select>' +
+        '</label>' +
+        categoryHTML +
+      '</div>' +
+
+      '<div class="v3c-shadowcard">' +
+
+        '<div class="v3c-shadowword" lang="' + uiState.targetLang + '">' +
+          escapeHTML(text) +
+        '</div>' +
+
+        details +
+        prompt +
+
+        '<div class="v3c-counter">' +
+          (uiState.shadowIndex + 1) + ' / ' + rows.length +
+        '</div>' +
+
+      '</div>' +
+
+      '<div class="v3c-actions">' +
+
+        '<button type="button" class="v3c-btn" data-action="shadow-prev">' +
+          escapeHTML(tr('previous')) +
+        '</button>' +
+
+        '<button type="button" class="v3c-btn v3c-btn-primary" data-action="shadow-play">' +
+          escapeHTML(tr('play')) +
+        '</button>' +
+
+        '<button type="button" class="v3c-btn" data-action="shadow-slow">' +
+          escapeHTML(tr('playSlow')) +
+        '</button>' +
+
+        '<button type="button" class="v3c-btn" data-action="shadow-hide">' +
+          escapeHTML(uiState.hideText ? tr('show') : tr('hide')) +
+        '</button>' +
+
+        '<button type="button" class="v3c-btn" data-action="shadow-next">' +
+          escapeHTML(tr('next')) +
+        '</button>' +
+
+      '</div>';
+  }
+
+  /* ------------------------------------------------------------------------
+   * Mode 4 — Microphone and readiness panel.
+   * ---------------------------------------------------------------------- */
+
+  function micCapabilityNotice() {
+    var supported = !!(
+      window.navigator &&
+      window.navigator.mediaDevices &&
+      typeof window.navigator.mediaDevices.getUserMedia === 'function' &&
+      typeof window.MediaRecorder !== 'undefined'
+    );
+
+    if (!supported) {
+      return '<div class="v3c-notice v3c-notice-amber">' +
+        escapeHTML(tr('micUnavailable')) +
+      '</div>';
+    }
+
+    return '';
+  }
+
+  function currentTargetForMic() {
+    var rows = filteredShadowRows();
+
+    if (rows.length && rows[uiState.shadowIndex]) {
+      return rows[uiState.shadowIndex];
+    }
+
+    var survival = getActiveRows();
+
+    return survival[0] || null;
+  }
+
+  function renderMic() {
+    var supported = !!(
+      window.navigator &&
+      window.navigator.mediaDevices &&
+      typeof window.navigator.mediaDevices.getUserMedia === 'function' &&
+      typeof window.MediaRecorder !== 'undefined'
+    );
+
+    var status = uiState.micNotice ||
+      (
+        uiState.recording
+          ? tr('recording')
+          : (
+              uiState.recordedUrl
+                ? tr('recorded')
+                : tr('noRecording')
+            )
+      );
+
+    var target = currentTargetForMic();
+
+    return '<p class="v3c-intro">' +
+        escapeHTML(tr('micDesc')) +
+      '</p>' +
+
+      '<section class="v3c-card">' +
+
+        '<h3 class="v3c-sectiontitle" style="margin-top:0">' +
+          escapeHTML(tr('micTitle')) +
+        '</h3>' +
+
+        micCapabilityNotice() +
+
+        '<div class="v3c-microw">' +
+
+          '<button type="button" class="v3c-btn v3c-btn-primary" ' +
+            'data-action="record" ' +
+            (!supported || uiState.recording ? 'disabled' : '') + '>' +
+            ' ' + escapeHTML(tr('record')) +
+          '</button>' +
+
+          '<button type="button" class="v3c-btn" ' +
+            'data-action="stop-record" ' +
+            (!uiState.recording ? 'disabled' : '') + '>' +
+            escapeHTML(tr('stop')) +
+          '</button>' +
+
+          '<button type="button" class="v3c-btn" ' +
+            'data-action="play-recording" ' +
+            (!uiState.recordedUrl ? 'disabled' : '') + '>' +
+            escapeHTML(tr('playRecording')) +
+          '</button>' +
+
+          '<button type="button" class="v3c-btn" ' +
+            'data-action="play-target" ' +
+            (!target ? 'disabled' : '') + '>' +
+            escapeHTML(tr('playTarget')) +
+          '</button>' +
+
+        '</div>' +
+
+        '<div class="v3c-status" role="status" aria-live="polite">' +
+          escapeHTML(status) +
+        '</div>' +
+
+      '</section>' +
+
+      '<h3 class="v3c-sectiontitle">' +
+        escapeHTML(tr('voiceStatus')) +
+      '</h3>' +
+
+      renderDiagnostics();
+  }
+
+  /* ------------------------------------------------------------------------
+   * Offline diagnostics.
+   *
+   * Voice counts are taken from the current browser. Windows and Android
+   * summaries describe embedded-pack coverage; the other device's browser
+   * voice availability must still be checked on that device.
+   * ---------------------------------------------------------------------- */
+
+  function renderDiagnostics() {
+    var alphabetCount = countEmbeddedClips(getAlphabetAudioRoot());
+    var survivalCount = countEmbeddedClips(ExtraAudio.clips);
+
+    var hiCount = localVoicesFor('hi').length;
+    var bnCount = localVoicesFor('bn').length;
+
+    var alphabetReady = alphabetCount > 0;
+    var fullSurvival = survivalCount >= 48;
+
+    var statusText = fullSurvival
+      ? tr('fullReady')
+      : (alphabetReady ? tr('partialReady') : tr('noAlphabet'));
+
+    var statusClass = fullSurvival
+      ? 'v3c-dot v3c-dot-green'
+      : 'v3c-dot';
+
+    function diag(title, value) {
+      return '<div class="v3c-diagnostic">' +
+        '<strong>' + escapeHTML(title) + '</strong>' +
+        '<span>' + escapeHTML(String(value)) + '</span>' +
+      '</div>';
+    }
+
+    var deviceStatus = fullSurvival
+      ? '<span class="v3c-dot v3c-dot-green"></span>' +
+          escapeHTML(tr('fullReady'))
+      : (
+          alphabetReady
+            ? '<span class="v3c-dot"></span>' + escapeHTML(tr('partialReady'))
+            : '<span class="v3c-dot"></span>' + escapeHTML(tr('noAlphabet'))
+        );
+
+    return '<div class="v3c-diagnostics">' +
+
+        diag(tr('alphabetClips'), alphabetCount) +
+        diag(tr('survivalClips'), survivalCount + ' / 48') +
+        diag(tr('hiVoices'), hiCount) +
+        diag(tr('bnVoices'), bnCount) +
+
+      '</div>' +
+
+      '<div class="v3c-readiness">' +
+        '<span class="' + statusClass + '"></span>' +
+        '<span>' + escapeHTML(statusText) + '</span>' +
+      '</div>' +
+
+      '<div class="v3c-diagnostics" style="margin-top:8px">' +
+
+        '<div class="v3c-diagnostic">' +
+          '<strong>' + escapeHTML(tr('windows')) + '</strong>' +
+          '<span class="v3c-readiness">' + deviceStatus + '</span>' +
+        '</div>' +
+
+        '<div class="v3c-diagnostic">' +
+          '<strong>' + escapeHTML(tr('android')) + '</strong>' +
+          '<span class="v3c-readiness">' + deviceStatus + '</span>' +
+        '</div>' +
+
+      '</div>' +
+
+      '<p class="v3c-footerhint">' +
+        escapeHTML(tr('currentDevice')) +
+      '</p>';
+  }
+
+  /* ------------------------------------------------------------------------
+   * Main render dispatcher.
+   * ---------------------------------------------------------------------- */
+
+  function render() {
+    if (!host) return;
+
+    installSpeakBridge();
+
+    uiState.direction = getDirection();
+    uiState.targetLang = getTargetLang();
+    uiState.uiLang = getUiLang();
+
+    var content =
+      uiState.mode === 'soundboard'
+        ? renderSoundboard()
+        : (
+            uiState.mode === 'shadow'
+              ? renderShadow()
+              : (
+                  uiState.mode === 'mic'
+                    ? renderMic()
+                    : renderSurvival()
+                )
+          );
+
+    host.innerHTML =
+      '<section class="v3c-audio-studio" ' +
+        'data-no-speech="true" ' +
+        'aria-label="' + escapeHTML(tr('title')) + '">' +
+
+        renderHeader() +
+        renderModeBar() +
+
+        '<div class="v3c-modecontent">' +
+          content +
+        '</div>' +
+
+      '</section>';
+  }
+
+  /* ========================================================================
+   * F. LOCAL MICROPHONE RECORDING.
+   *
+   * getUserMedia and MediaRecorder are used locally in RAM only.
+   * No network requests or upload mechanisms are present.
+   *
+   * The previous Blob URL is revoked before a new recording and on destroy.
+   * Recording stops automatically after a maximum of eight seconds.
+   * ====================================================================== */
+
+  function revokePreviousRecording() {
+    if (uiState.recordedUrl) {
+      try {
+        URL.revokeObjectURL(uiState.recordedUrl);
+      } catch (_) {}
+
+      uiState.recordedUrl = '';
+    }
+
+    uiState.recordedBlob = null;
+  }
+
+  function stopRecording() {
+    if (uiState.recorderTimer) {
+      window.clearTimeout(uiState.recorderTimer);
+      uiState.recorderTimer = 0;
+    }
+
+    var recorder = uiState.recorder;
+
+    if (recorder && recorder.state && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch (_) {}
+    } else {
+      if (uiState.recorderStream) {
+        uiState.recorderStream.getTracks().forEach(function (track) {
+          try { track.stop(); } catch (_) {}
+        });
+      }
+
+      uiState.recording = false;
+      render();
+    }
+  }
+
+  function startRecording() {
+    var nav = window.navigator;
+
+    if (
+      !nav ||
+      !nav.mediaDevices ||
+      typeof nav.mediaDevices.getUserMedia !== 'function' ||
+      typeof window.MediaRecorder === 'undefined'
+    ) {
+      uiState.micNotice = tr('micUnavailable');
+      render();
+      return;
+    }
+
+    if (uiState.recording) return;
+
+    /* Re-recording always releases the previous temporary Blob URL. */
+    revokePreviousRecording();
+
+    uiState.micNotice = '';
+
+    /*
+     * IMPORTANT:
+     * getUserMedia is called directly from the record-button event handler.
+     */
+    var request;
+
+    try {
+      request = nav.mediaDevices.getUserMedia({ audio: true });
+    } catch (_) {
+      uiState.micNotice = tr('micPermission');
+      render();
+      return;
+    }
+
+    request.then(function (stream) {
+      uiState.recorderStream = stream;
+
+      var chunks = [];
+      var options = {};
+
+      if (window.MediaRecorder.isTypeSupported) {
+        [
+          'audio/webm;codecs=opus',
+          'audio/webm',
+          'audio/mp4'
+        ].some(function (type) {
+          if (window.MediaRecorder.isTypeSupported(type)) {
+            options.mimeType = type;
+            return true;
+          }
+
+          return false;
+        });
+      }
+
+      var recorder;
+
+      try {
+        recorder = new window.MediaRecorder(stream, options);
+      } catch (_) {
+        stream.getTracks().forEach(function (track) {
+          try { track.stop(); } catch (__) {}
+        });
+
+        uiState.recorderStream = null;
+        uiState.micNotice = tr('micPermission');
+
+        render();
+        return;
+      }
+
+      uiState.recorder = recorder;
+
+      recorder.addEventListener('dataavailable', function (event) {
+        if (event.data && event.data.size) {
+          chunks.push(event.data);
+        }
+      });
+
+      recorder.addEventListener('stop', function () {
+        if (uiState.recorderTimer) {
+          window.clearTimeout(uiState.recorderTimer);
+          uiState.recorderTimer = 0;
+        }
+
+        var mime = recorder.mimeType ||
+          (chunks[0] && chunks[0].type) ||
+          'audio/webm';
+
+        try {
+          uiState.recordedBlob = new Blob(chunks, { type: mime });
+        } catch (_) {
+          uiState.recordedBlob = null;
+        }
+
+        if (uiState.recordedBlob && uiState.recordedBlob.size) {
+          try {
+            uiState.recordedUrl = URL.createObjectURL(uiState.recordedBlob);
+          } catch (_) {
+            uiState.recordedUrl = '';
+          }
+        }
+
+        /* Stop every microphone track once the recording is complete. */
+        if (uiState.recorderStream) {
+          uiState.recorderStream.getTracks().forEach(function (track) {
+            try { track.stop(); } catch (__) {}
+          });
+        }
+
+        uiState.recorderStream = null;
+        uiState.recorder = null;
+        uiState.recording = false;
+
+        uiState.micNotice = uiState.recordedUrl
+          ? tr('recorded')
+          : tr('micPermission');
+
+        render();
+      });
+
+      uiState.recording = true;
+      uiState.micNotice = tr('recording');
+
+      try {
+        recorder.start();
+      } catch (_) {
+        uiState.recording = false;
+        uiState.micNotice = tr('micPermission');
+
+        stream.getTracks().forEach(function (track) {
+          try { track.stop(); } catch (__) {}
+        });
+
+        uiState.recorderStream = null;
+        uiState.recorder = null;
+
+        render();
+        return;
+      }
+
+      render();
+
+      /* Eight-second hard limit. */
+      uiState.recorderTimer = window.setTimeout(stopRecording, 8000);
+
+    }).catch(function () {
+      uiState.recording = false;
+      uiState.micNotice = tr('micPermission');
+      render();
+    });
+  }
+
+  function playMyRecording() {
+    if (!uiState.recordedUrl) return;
+
+    try {
+      var audio = new Audio(uiState.recordedUrl);
+
+      audio.preload = 'auto';
+
+      var p = audio.play();
+
+      if (p && typeof p.catch === 'function') {
+        p.catch(function () {});
+      }
+    } catch (_) {}
+  }
+
+  /* ========================================================================
+   * G. UI EVENT HANDLERS.
+   *
+   * Audio functions are called directly in the click event handler.
+   * No delayed playback chains are used.
+   * ====================================================================== */
+
+  function findSurvivalById(id) {
+    for (var i = 0; i < SURVIVAL_WORDS.length; i++) {
+      if (SURVIVAL_WORDS[i].id === id) return SURVIVAL_WORDS[i];
+    }
+
+    return null;
+  }
+
+  function playSurvival(id, slow) {
+    var entry = findSurvivalById(id);
+
+    if (!entry) return;
+
+    speakText(entry.text, entry.lang, !!slow);
+  }
+
+  function playShadow(slow) {
+    var rows = filteredShadowRows();
+    var item = rows[uiState.shadowIndex];
+
+    if (!item || !item.text) return;
+
+    uiState.repeatPrompt = true;
+
+    /* Speech call occurs synchronously within the direct user tap. */
+    speakText(item.text, uiState.targetLang, !!slow);
+
+    render();
+  }
+
+  function onClick(event) {
+    var button = event.target && event.target.closest
+      ? event.target.closest('[data-action]')
+      : null;
+
+    if (!button || !host || !host.contains(button)) return;
+
+    var action = button.getAttribute('data-action');
+
+    if (action === 'mode') {
+      uiState.mode = button.getAttribute('data-mode') || 'survival';
+      render();
+      return;
+    }
+
+    if (action === 'survival-play' || action === 'survival-slow') {
+      playSurvival(
+        button.getAttribute('data-id'),
+        action === 'survival-slow'
+      );
+
+      return;
+    }
+
+    if (action === 'bookmark') {
+      var id = button.getAttribute('data-id');
+
+      try {
+        if (C.bookmarks && typeof C.bookmarks.toggle === 'function') {
+          C.bookmarks.toggle(id);
+        }
+      } catch (_) {}
+
+      render();
+      return;
+    }
+
+    if (action === 'tile') {
+      playAlphabetTile(
+        button.getAttribute('data-lang') || uiState.targetLang,
+        button.getAttribute('data-key') || ''
+      );
+
+      return;
+    }
+
+    if (action === 'pair-play') {
+      var pair = uiState.soundPairs[uiState.pairIndex];
+      var side = Number(button.getAttribute('data-side')) || 0;
+
+      if (pair && pair[side]) {
+        playAlphabetTile(uiState.targetLang, pair[side].key);
+      }
+
+      return;
+    }
+
+    if (action === 'pair-prev' || action === 'pair-next') {
+      var len = uiState.soundPairs.length;
+
+      if (len) {
+        uiState.pairIndex =
+          (uiState.pairIndex +
+            (action === 'pair-next' ? 1 : -1) +
+            len) % len;
+      }
+
+      render();
+      return;
+    }
+
+    if (action === 'shadow-prev' || action === 'shadow-next') {
+      var rows = filteredShadowRows();
+
+      if (rows.length) {
+        uiState.shadowIndex =
+          (uiState.shadowIndex +
+            (action === 'shadow-next' ? 1 : -1) +
+            rows.length) % rows.length;
+      }
+
+      uiState.repeatPrompt = false;
+
+      render();
+      return;
+    }
+
+    if (action === 'shadow-play' || action === 'shadow-slow') {
+      playShadow(action === 'shadow-slow');
+      return;
+    }
+
+    if (action === 'shadow-hide') {
+      uiState.hideText = !uiState.hideText;
+      render();
+      return;
+    }
+
+    if (action === 'record') {
+      startRecording();
+      return;
+    }
+
+    if (action === 'stop-record') {
+      stopRecording();
+      return;
+    }
+
+    if (action === 'play-recording') {
+      playMyRecording();
+      return;
+    }
+
+    if (action === 'play-target') {
+      var target = currentTargetForMic();
+
+      if (target && target.text) {
+        speakText(target.text, uiState.targetLang, false);
+      }
+
+      return;
+    }
+  }
+
+  function onChange(event) {
+    var control = event.target;
+
+    if (!control || !control.getAttribute) return;
+
+    var change = control.getAttribute('data-change');
+
+    if (change === 'source') {
+      uiState.shadowSource = control.value;
+      uiState.shadowIndex = 0;
+      uiState.repeatPrompt = false;
+
+      render();
+
+    } else if (change === 'category') {
+      uiState.vocabCategory = control.value;
+      uiState.shadowIndex = 0;
+      uiState.repeatPrompt = false;
+
+      render();
+    }
+  }
+
+  /* ========================================================================
+   * H. MOUNTING AND PUBLIC API.
+   * ====================================================================== */
+
+  function isPanelCandidate(el) {
+    if (!el || !el.nodeType || el.nodeType !== 1) return false;
+
+    if (el.matches && el.matches(
+      'button,a,[role="tab"],input,select'
+    )) {
+      return false;
+    }
+
+    return true;
+  }
+
+  function resolveMountTarget(target) {
+    if (target && target.nodeType === 1) return target;
+
+    if (typeof target === 'string') {
+      try {
+        var explicit = document.querySelector(target);
+
+        if (explicit) return explicit;
+      } catch (_) {}
+    }
+
+    var section = document.getElementById('v2b-studio-section');
+
+    if (!section) return null;
+
+    /*
+     * Prefer a real audio tab panel when the host uses one of these common
+     * data attributes or panel conventions.
+     */
+    var selectors = [
+      '[data-v2b-tab-panel="audio"]',
+      '[data-studio-panel="audio"]',
+      '[data-tab-panel="audio"]',
+      '[data-v2b-panel="audio"]',
+      '[data-panel="audio"]',
+      '[role="tabpanel"][id*="audio"]',
+      '.tab-pane[id*="audio"]',
+      '#v2b-audio-studio-tab',
+      '.v2b-audio-studio-tab',
+      '.v2b-audio-tab-content'
+    ];
+
+    for (var i = 0; i < selectors.length; i++) {
+      var found = section.querySelector(selectors[i]);
+
+      if (isPanelCandidate(found)) return found;
+    }
+
+    /*
+     * Alternative: locate the Audio Studio tab and follow its panel reference.
+     * Supports aria-controls, Bootstrap data attributes and href targets.
+     */
+    var tabCandidates = Array.prototype.slice.call(
+      section.querySelectorAll('[role="tab"],button,[data-tab]')
+    );
+
+    var audioTab = tabCandidates.find(function (el) {
+      var label = (
+        (el.textContent || '') + ' ' +
+        (el.getAttribute('data-tab') || '') + ' ' +
+        (el.getAttribute('aria-label') || '')
+      ).toLowerCase();
+
+      return label.indexOf('audio') >= 0;
+    });
+
+    if (audioTab) {
+      var targetSelector =
+        audioTab.getAttribute('data-bs-target') ||
+        audioTab.getAttribute('data-target') ||
+        '';
+
+      if (
+        !targetSelector &&
+        audioTab.getAttribute('href') &&
+        audioTab.getAttribute('href').charAt(0) === '#'
+      ) {
+        targetSelector = audioTab.getAttribute('href');
+      }
+
+      if (targetSelector) {
+        try {
+          var linkedPanel = section.querySelector(targetSelector);
+
+          if (!linkedPanel) {
+            linkedPanel = document.querySelector(targetSelector);
+          }
+
+          if (isPanelCandidate(linkedPanel)) return linkedPanel;
+        } catch (_) {}
+      }
+
+      var controls = audioTab.getAttribute('aria-controls');
+
+      if (controls) {
+        var panel = document.getElementById(controls);
+
+        if (isPanelCandidate(panel)) return panel;
+      }
+
+      var tabId = audioTab.getAttribute('data-tab');
+
+      if (tabId) {
+        var byData = section.querySelector(
+          '[data-tab-panel="' + tabId.replace(/"/g, '') + '"]'
+        );
+
+        if (isPanelCandidate(byData)) return byData;
+      }
+    }
+
+    /*
+     * Last-resort host: remains inside #v2b-studio-section.
+     * An explicit target can always be supplied through mount(target).
+     */
+    return section;
+  }
+
+  function bindStateListener() {
+    if (uiState.stateListenerBound) return;
+
+    var bridge = APP.bridge;
+
+    if (bridge && typeof bridge.onStateChange === 'function') {
+      try {
+        bridge.onStateChange(function () {
+          refresh();
+        });
+
+        uiState.stateListenerBound = true;
+      } catch (_) {}
+    }
+  }
+
+  function mount(target) {
+    installSpeakBridge();
+    ensureStyles();
+
+    var destination = resolveMountTarget(target);
+
+    if (!destination) return false;
+
+    if (host && host.isConnected) {
+      if (host.parentNode !== destination) {
+        destination.appendChild(host);
+      }
+
+      render();
+      bindStateListener();
+
+      return true;
+    }
+
+    host = document.createElement('div');
+
+    host.id = 'v3c-audio-studio-root';
+    host.setAttribute('data-no-speech', 'true');
+    host.setAttribute('data-v3c-component', 'audio-studio');
+
+    destination.appendChild(host);
+
+    if (!clickHandler) {
+      clickHandler = onClick;
+      changeHandler = onChange;
+
+      host.addEventListener('click', clickHandler);
+      host.addEventListener('change', changeHandler);
+    }
+
+    uiState.mounted = true;
+
+    render();
+    bindStateListener();
+
+    return true;
+  }
+
+  function refresh() {
+    installSpeakBridge();
+
+    if (!host || !host.isConnected) {
+      return mount();
+    }
+
+    render();
+
+    return true;
+  }
+
+  function destroy() {
+    stopRecording();
+
+    if (uiState.recorderStream) {
+      uiState.recorderStream.getTracks().forEach(function (track) {
+        try { track.stop(); } catch (_) {}
+      });
+
+      uiState.recorderStream = null;
+    }
+
+    revokePreviousRecording();
+    stopActiveEmbeddedAudio();
+
+    if (host && host.parentNode) {
+      host.parentNode.removeChild(host);
+    }
+
+    host = null;
+    uiState.mounted = false;
+  }
+
+  /* Required Option C export. */
+  C.AudioStudioUI = {
+    mount: mount,
+    refresh: refresh,
+    destroy: destroy
+  };
+
+  /* Browser voice lists can populate asynchronously after initial page load. */
+  var initialSynth = getSpeechSynthesis();
+
+  if (initialSynth && typeof initialSynth.addEventListener === 'function') {
+    try {
+      initialSynth.addEventListener('voiceschanged', function () {
+        refresh();
+      });
+    } catch (_) {}
+
+  } else if (initialSynth) {
+    try {
+      initialSynth.onvoiceschanged = function () {
+        refresh();
+      };
+    } catch (_) {}
+  }
+
+  /*
+   * Auto-mount when the host section is already available.
+   * Retry on DOMContentLoaded if the section is constructed later.
+   * MutationObserver handles asynchronously-created studio sections.
+   */
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      mount();
+    }, { once: true });
+
+  } else {
+    mount();
+  }
+
+  if (
+    typeof MutationObserver !== 'undefined' &&
+    !document.getElementById('v2b-studio-section')
+  ) {
+    var mountObserver = new MutationObserver(function () {
+      if (
+        document.getElementById('v2b-studio-section') &&
+        mount()
+      ) {
+        mountObserver.disconnect();
+      }
+    });
+
+    try {
+      mountObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true
+      });
+    } catch (_) {}
+  }
+
+})(window, document);
+</script>

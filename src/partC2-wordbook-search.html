@@ -1,0 +1,3744 @@
+<script id="v3c-wordbook-search">
+(function () {
+  "use strict";
+
+  /* ================================================================
+     VARNAMALA V2 — OPTION C / PART C2
+     Global Offline Search + Personal Wordbook
+
+     Dependencies are intentionally limited to the shared interfaces
+     described in the integration contract. No network requests,
+     imports, exports, external libraries, or external assets.
+
+     Sections:
+       A. SearchIndex + SearchModal
+       B. WordbookUI
+       C. Shared utilities and styling
+
+     All generated UI classes use the .v3c-* prefix.
+     ================================================================ */
+
+  var V = window.VarnamalaV2 = window.VarnamalaV2 || {};
+  var C = V.C = V.C || {};
+
+  if (C.__v3cWordbookSearchInstalled) return;
+  C.__v3cWordbookSearchInstalled = true;
+
+  var DOC = document;
+  var UI = V.ui || {};
+  var BRIDGE = V.bridge || {};
+  var BOOKMARKS = C.bookmarks || {};
+  var SRS = V.B && V.B.srs ? V.B.srs : {};
+
+  var SEARCH_LIMIT = 45;
+  var MAX_SNIPPET = 170;
+  var DEFAULT_TAGS = ["Hard", "Daily", "Exam", "Grammar"];
+
+  /* ================================================================
+     C. SHARED UTILITIES
+     ================================================================ */
+
+  function safeCall(fn, context, args, fallback) {
+    try {
+      if (typeof fn === "function") {
+        var result = fn.apply(context || null, args || []);
+        return typeof result === "undefined" ? fallback : result;
+      }
+    } catch (err) {
+      if (window.console && console.warn) {
+        console.warn("[V3C] Optional integration call failed:", err);
+      }
+    }
+    return fallback;
+  }
+
+  function text(value) {
+    if (value === null || typeof value === "undefined") return "";
+    if (typeof value === "string") return value;
+    if (typeof value === "number" || typeof value === "boolean") {
+      return String(value);
+    }
+    return "";
+  }
+
+  function clean(value) {
+    return text(value).replace(/\s+/g, " ").trim();
+  }
+
+  function firstValue(object, keys) {
+    if (!object || typeof object !== "object") return "";
+
+    for (var i = 0; i < keys.length; i++) {
+      var value = object[keys[i]];
+      if (typeof value === "string" || typeof value === "number") {
+        value = clean(value);
+        if (value) return value;
+      }
+    }
+    return "";
+  }
+
+  function uniqueStrings(items) {
+    var result = [];
+    var seen = Object.create(null);
+
+    (items || []).forEach(function (item) {
+      var value = clean(item);
+      if (!value) return;
+
+      var key = value.toLowerCase();
+      if (seen[key]) return;
+
+      seen[key] = true;
+      result.push(value);
+    });
+
+    return result;
+  }
+
+  function truncate(value, limit) {
+    value = clean(value);
+    limit = limit || MAX_SNIPPET;
+
+    if (value.length <= limit) return value;
+    return value.slice(0, limit - 1).trim() + "…";
+  }
+
+  function escapeHTML(value) {
+    return text(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function makeElement(tag, className, content) {
+    var element = DOC.createElement(tag);
+    if (className) element.className = className;
+    if (typeof content !== "undefined") element.textContent = text(content);
+    return element;
+  }
+
+  function append(parent, child) {
+    if (parent && child) parent.appendChild(child);
+    return child;
+  }
+
+  function isElement(value) {
+    return !!value && value.nodeType === 1;
+  }
+
+  function getDirection() {
+    return clean(safeCall(BRIDGE.getDirection, BRIDGE, [], "hi-bn")) || "hi-bn";
+  }
+
+  function getTargetLanguage() {
+    var direction = getDirection().toLowerCase();
+    var meansBanglaToHindi =
+      /bn.*hi|bangla.*hindi|bengali.*hindi/.test(direction);
+
+    return meansBanglaToHindi ? "hi" : "bn";
+  }
+
+  function getSourceLanguage() {
+    return getTargetLanguage() === "bn" ? "hi" : "bn";
+  }
+
+  function getUILanguage() {
+    var value = clean(safeCall(BRIDGE.getUiLang, BRIDGE, [], "en")).toLowerCase();
+
+    if (value.indexOf("hi") === 0) return "hi";
+    if (value.indexOf("bn") === 0) return "bn";
+    return "en";
+  }
+
+  function prefersReducedMotion() {
+    return !!safeCall(UI.prefersReducedMotion, UI, [], false);
+  }
+
+  function smoothScrollTo(selector) {
+    var target = DOC.querySelector(selector);
+    if (!target) return;
+
+    try {
+      target.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        block: "start"
+      });
+    } catch (err) {
+      target.scrollIntoView(true);
+    }
+  }
+
+  function speakRecord(record) {
+    if (!record) return;
+
+    var target = getTargetLanguage();
+    var spoken = target === "bn"
+      ? (record.bn || record.primary || record.hi)
+      : (record.hi || record.primary || record.bn);
+
+    spoken = clean(spoken || record.roman || record.english);
+    if (!spoken) return;
+
+    safeCall(BRIDGE.speak, BRIDGE, [
+      spoken,
+      target === "bn" ? "bn" : "hi"
+    ]);
+  }
+
+  function foldText(value) {
+    var result = clean(value).toLowerCase();
+
+    try {
+      if (result.normalize) {
+        result = result.normalize("NFD");
+        result = result.replace(/[\u0300-\u036f]/g, "");
+      }
+    } catch (err) {
+      /* Older browsers may not expose String.normalize. */
+    }
+
+    /* Remove common punctuation while preserving both scripts. */
+    result = result.replace(/[.,!?;:'"`~()[\]{}<>/\\|_+=*-]+/g, " ");
+    result = result.replace(/[।॥،؛؟]+/g, " ");
+    result = result.replace(/\s+/g, " ").trim();
+
+    return result;
+  }
+
+  function foldRoman(value) {
+    return foldText(value)
+      .replace(/([a-z])\1+/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function searchForms(value) {
+    return uniqueStrings([
+      foldText(value),
+      foldRoman(value)
+    ]);
+  }
+
+  function containsHindi(value) {
+    return /[\u0900-\u097F]/.test(text(value));
+  }
+
+  function containsBangla(value) {
+    return /[\u0980-\u09FF]/.test(text(value));
+  }
+
+  function containsLatin(value) {
+    return /[A-Za-z]/.test(text(value));
+  }
+
+  function getNestedStrings(value, result, depth, seen) {
+    result = result || [];
+    depth = depth || 0;
+    seen = seen || [];
+
+    if (depth > 7 || value === null || typeof value === "undefined") {
+      return result;
+    }
+
+    if (typeof value === "string" || typeof value === "number") {
+      var primitive = clean(value);
+      if (primitive) result.push(primitive);
+      return result;
+    }
+
+    if (typeof value !== "object") return result;
+    if (seen.indexOf(value) !== -1) return result;
+    seen.push(value);
+
+    if (Array.isArray(value)) {
+      value.forEach(function (item) {
+        getNestedStrings(item, result, depth + 1, seen);
+      });
+      return result;
+    }
+
+    Object.keys(value).forEach(function (key) {
+      if (/^(id|key|slug|url|href|src|class|className|element)$/i.test(key)) {
+        return;
+      }
+      getNestedStrings(value[key], result, depth + 1, seen);
+    });
+
+    return result;
+  }
+
+  function getCollectionItems(collection) {
+    if (!collection) return [];
+
+    if (Array.isArray(collection)) return collection;
+
+    if (typeof collection === "object") {
+      if (Array.isArray(collection.items)) return collection.items;
+      if (Array.isArray(collection.words)) return collection.words;
+      if (Array.isArray(collection.dialogues)) return collection.dialogues;
+
+      return Object.keys(collection).map(function (key) {
+        var item = collection[key];
+
+        if (item && typeof item === "object" && !Array.isArray(item)) {
+          if (typeof item.id === "undefined") {
+            item = Object.assign({ id: key }, item);
+          }
+        }
+
+        return item;
+      });
+    }
+
+    return [];
+  }
+
+  function classifyType(value, fallback) {
+    var raw = clean(value).toLowerCase();
+
+    if (/letter|vowel|consonant|alphabet|varna/.test(raw)) return "Letters";
+    if (/vocab|word|dialogue|phrase/.test(raw)) return "Vocabulary";
+    if (/grammar|tip|rule/.test(raw)) return "Grammar";
+    if (/sentence|example sentence/.test(raw)) return "Sentences";
+    if (/flash|srs|revision|review card/.test(raw)) return "Flashcards";
+    if (/chapter|lesson|learn/.test(raw)) return "Chapters";
+
+    return fallback || "Vocabulary";
+  }
+
+  function inferFields(raw) {
+    raw = raw && typeof raw === "object" ? raw : {};
+
+    var hi = firstValue(raw, [
+      "hi", "hindi", "devanagari", "hindiText",
+      "hindiWord", "hindiSentence", "sourceHindi"
+    ]);
+
+    var bn = firstValue(raw, [
+      "bn", "bangla", "bengali", "bengaliText",
+      "banglaWord", "banglaSentence", "sourceBangla"
+    ]);
+
+    var roman = firstValue(raw, [
+      "roman", "transliteration", "pronunciation",
+      "pronounce", "phonetic", "sound", "latin"
+    ]);
+
+    var english = firstValue(raw, [
+      "english", "meaning", "translation", "gloss",
+      "definition", "meaningEn", "en", "description"
+    ]);
+
+    var values = getNestedStrings(raw);
+    var all = values.join(" ");
+
+    if (!hi) {
+      var hiCandidates = values.filter(containsHindi);
+      if (hiCandidates.length) hi = hiCandidates[0];
+    }
+
+    if (!bn) {
+      var bnCandidates = values.filter(containsBangla);
+      if (bnCandidates.length) bn = bnCandidates[0];
+    }
+
+    if (!roman) {
+      var latinCandidates = values.filter(function (value) {
+        return containsLatin(value) &&
+          !containsHindi(value) &&
+          !containsBangla(value) &&
+          value.length < 90;
+      });
+
+      if (latinCandidates.length) roman = latinCandidates[0];
+    }
+
+    if (!english) {
+      var meaningCandidates = values.filter(function (value) {
+        return containsLatin(value) &&
+          !containsHindi(value) &&
+          !containsBangla(value) &&
+          value !== roman &&
+          value.length < 180;
+      });
+
+      if (meaningCandidates.length) {
+        english = meaningCandidates[meaningCandidates.length - 1];
+      }
+    }
+
+    return {
+      hi: hi,
+      bn: bn,
+      roman: roman,
+      english: english,
+      allText: uniqueStrings(values).join(" ")
+    };
+  }
+
+  function createRecord(options) {
+    options = options || {};
+
+    var target = getTargetLanguage();
+    var hi = clean(options.hi);
+    var bn = clean(options.bn);
+    var roman = clean(options.roman);
+    var english = clean(options.english);
+
+    var primary = target === "bn"
+      ? (bn || hi || english || options.title || "")
+      : (hi || bn || english || options.title || "");
+
+    var counterpart = target === "bn"
+      ? (hi || "")
+      : (bn || "");
+
+    var fields = uniqueStrings([
+      options.title,
+      hi,
+      bn,
+      roman,
+      english,
+      options.note,
+      options.tags,
+      options.allText,
+      options.snippet
+    ]);
+
+    return {
+      id: clean(options.id) || "v3c-" + Math.random().toString(36).slice(2),
+      category: options.category || "Vocabulary",
+      type: options.type || options.category || "Vocabulary",
+      title: clean(options.title) || primary || counterpart || "Study item",
+      hi: hi,
+      bn: bn,
+      roman: roman,
+      english: english,
+      primary: primary,
+      counterpart: counterpart,
+      snippet: truncate(options.snippet || options.note || english || options.allText),
+      allText: fields.join(" "),
+      anchor: options.anchor || "",
+      chapterId: options.chapterId || "",
+      bookmarkId: options.bookmarkId || "",
+      note: clean(options.note),
+      tags: Array.isArray(options.tags) ? options.tags.slice() : [],
+      raw: options.raw || null
+    };
+  }
+
+  function getBookmarksList() {
+    var list = safeCall(BOOKMARKS.list, BOOKMARKS, [], []);
+    if (!list) return [];
+
+    if (Array.isArray(list)) return list;
+
+    if (typeof list === "object") {
+      if (Array.isArray(list.items)) return list.items;
+      if (Array.isArray(list.bookmarks)) return list.bookmarks;
+
+      return Object.keys(list).map(function (key) {
+        var value = list[key];
+        if (typeof value === "string") return { id: key, itemId: value };
+
+        if (value && typeof value === "object" &&
+            typeof value.id === "undefined") {
+          return Object.assign({ id: key }, value);
+        }
+
+        return value;
+      });
+    }
+
+    return [];
+  }
+
+  function hasBookmark(id) {
+    return !!safeCall(BOOKMARKS.has, BOOKMARKS, [id], false);
+  }
+
+  function getAvailableTags() {
+    var tags = safeCall(BOOKMARKS.getAvailableTags, BOOKMARKS, [], []);
+
+    if (!Array.isArray(tags)) tags = [];
+
+    var result = tags.map(function (item) {
+      if (typeof item === "string") return clean(item);
+      if (item && typeof item === "object") {
+        return clean(item.name || item.label || item.tag || item.id);
+      }
+      return "";
+    }).filter(Boolean);
+
+    return uniqueStrings(DEFAULT_TAGS.concat(result));
+  }
+
+  function tagsForBookmark(bookmark) {
+    if (!bookmark || typeof bookmark !== "object") return [];
+
+    var tags = bookmark.tags || bookmark.tagList || [];
+    if (!Array.isArray(tags)) tags = [tags];
+
+    return uniqueStrings(tags.map(function (tag) {
+      if (typeof tag === "string") return tag;
+      if (tag && typeof tag === "object") {
+        return tag.name || tag.label || tag.tag || "";
+      }
+      return "";
+    }));
+  }
+
+  function getBookmarkNote(bookmark) {
+    if (!bookmark || typeof bookmark !== "object") return "";
+    return clean(
+      bookmark.note ||
+      bookmark.personalNote ||
+      bookmark.notes ||
+      bookmark.memo ||
+      ""
+    );
+  }
+
+  function getBookmarkId(bookmark) {
+    if (typeof bookmark === "string") return bookmark;
+    if (!bookmark || typeof bookmark !== "object") return "";
+
+    return clean(
+      bookmark.itemId ||
+      bookmark.sourceId ||
+      bookmark.bookmarkId ||
+      bookmark.key ||
+      bookmark.id ||
+      ""
+    );
+  }
+
+  function getStoreRecord(id) {
+    var store = C.store;
+    if (!store || !id) return null;
+
+    var methodNames = ["get", "getItem", "read", "find"];
+    for (var i = 0; i < methodNames.length; i++) {
+      if (typeof store[methodNames[i]] === "function") {
+        var result = safeCall(store[methodNames[i]], store, [id], null);
+        if (result && typeof result === "object") return result;
+      }
+    }
+
+    return null;
+  }
+
+  function getTextFromNode(node) {
+    if (!node) return "";
+
+    return clean(
+      node.getAttribute("data-text") ||
+      node.getAttribute("aria-label") ||
+      node.textContent ||
+      ""
+    );
+  }
+
+  function getDatasetValue(node, names) {
+    if (!node) return "";
+
+    for (var i = 0; i < names.length; i++) {
+      var value = node.getAttribute("data-" + names[i]);
+      if (value) return clean(value);
+    }
+
+    return "";
+  }
+
+  /* ================================================================
+     C. SHARED STYLING
+     ================================================================ */
+
+  function installStyles() {
+    if (DOC.getElementById("v3c-wordbook-search-styles")) return;
+
+    var style = DOC.createElement("style");
+    style.id = "v3c-wordbook-search-styles";
+
+    style.textContent = `
+      .v3c-search-overlay,
+      .v3c-search-overlay *,
+      .v3c-wordbook-root,
+      .v3c-wordbook-root * {
+        box-sizing: border-box;
+      }
+
+      .v3c-search-overlay[hidden] {
+        display: none !important;
+      }
+
+      .v3c-search-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 99990;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        padding: min(8vh, 54px) 14px 18px;
+        background: rgba(12, 19, 35, .68);
+        backdrop-filter: blur(5px);
+        -webkit-backdrop-filter: blur(5px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        font-family: inherit;
+        color: #172033;
+      }
+
+      .v3c-search-dialog {
+        width: min(780px, 100%);
+        max-height: 88vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        background: #fff;
+        border: 1px solid rgba(148, 163, 184, .35);
+        border-radius: 19px;
+        box-shadow: 0 24px 90px rgba(0, 0, 0, .27);
+      }
+
+      .v3c-search-heading {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 17px 19px 12px;
+      }
+
+      .v3c-search-heading h2 {
+        margin: 0;
+        font-size: 1.12rem;
+        font-weight: 750;
+      }
+
+      .v3c-search-heading p {
+        margin: 4px 0 0;
+        font-size: .82rem;
+        color: #64748b;
+      }
+
+      .v3c-search-close,
+      .v3c-search-clear,
+      .v3c-wb-button {
+        border: 1px solid #dbe2ec;
+        border-radius: 10px;
+        background: #fff;
+        color: #263348;
+        cursor: pointer;
+        font: inherit;
+      }
+
+      .v3c-search-close {
+        width: 38px;
+        height: 38px;
+        font-size: 1.15rem;
+      }
+
+      .v3c-search-input-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0 18px 13px;
+        padding: 5px 7px 5px 13px;
+        border: 1.5px solid #cbd5e1;
+        border-radius: 12px;
+        background: #f8fafc;
+      }
+
+      .v3c-search-input-wrap:focus-within {
+        border-color: #647fce;
+        box-shadow: 0 0 0 3px rgba(100, 127, 206, .12);
+      }
+
+      .v3c-search-input {
+        width: 100%;
+        min-width: 0;
+        padding: 9px 2px;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: #172033;
+        font: inherit;
+        font-size: 1rem;
+      }
+
+      .v3c-search-clear {
+        min-width: 35px;
+        height: 35px;
+        font-size: 1.1rem;
+      }
+
+      .v3c-search-pills,
+      .v3c-wb-type-filters,
+      .v3c-wb-tags {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 7px;
+      }
+
+      .v3c-search-pills {
+        padding: 0 18px 13px;
+      }
+
+      .v3c-pill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        min-height: 31px;
+        padding: 5px 11px;
+        border: 1px solid #dbe2ec;
+        border-radius: 999px;
+        background: #fff;
+        color: #475569;
+        cursor: pointer;
+        font: inherit;
+        font-size: .79rem;
+        line-height: 1.25;
+        transition: background .15s ease, border-color .15s ease;
+      }
+
+      .v3c-pill[aria-pressed="true"] {
+        border-color: #526fbb;
+        background: #edf2ff;
+        color: #294a9a;
+        font-weight: 700;
+      }
+
+      .v3c-search-results {
+        min-height: 100px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 3px 12px 15px;
+        border-top: 1px solid #edf0f5;
+      }
+
+      .v3c-search-result {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 12px;
+        padding: 13px 8px;
+        border-bottom: 1px solid #edf0f5;
+      }
+
+      .v3c-search-result:last-child {
+        border-bottom: 0;
+      }
+
+      .v3c-search-result-main {
+        min-width: 0;
+      }
+
+      .v3c-result-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 7px;
+        margin-bottom: 5px;
+      }
+
+      .v3c-category-badge {
+        display: inline-block;
+        padding: 3px 8px;
+        border-radius: 999px;
+        background: #eef2f7;
+        color: #475569;
+        font-size: .7rem;
+        font-weight: 750;
+      }
+
+      .v3c-result-title {
+        margin: 0;
+        color: #172033;
+        font-size: .99rem;
+        font-weight: 750;
+        overflow-wrap: anywhere;
+      }
+
+      .v3c-result-counterpart {
+        margin: 3px 0 0;
+        color: #475569;
+        font-size: .86rem;
+        overflow-wrap: anywhere;
+      }
+
+      .v3c-result-pronunciation {
+        color: #64748b;
+        font-size: .78rem;
+      }
+
+      .v3c-result-snippet {
+        margin: 6px 0 0;
+        color: #64748b;
+        font-size: .8rem;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+
+      .v3c-result-actions {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: stretch;
+        gap: 6px;
+      }
+
+      .v3c-result-actions button {
+        min-width: 88px;
+        min-height: 31px;
+        padding: 5px 9px;
+        border: 1px solid #dbe2ec;
+        border-radius: 8px;
+        background: #fff;
+        color: #334155;
+        cursor: pointer;
+        font: inherit;
+        font-size: .75rem;
+        white-space: nowrap;
+      }
+
+      .v3c-result-actions button:hover,
+      .v3c-wb-button:hover,
+      .v3c-pill:hover {
+        border-color: #94a3b8;
+        background: #f8fafc;
+      }
+
+      .v3c-empty {
+        padding: 28px 16px;
+        text-align: center;
+        color: #64748b;
+        font-size: .9rem;
+        line-height: 1.55;
+      }
+
+      .v3c-empty strong {
+        display: block;
+        margin-bottom: 5px;
+        color: #334155;
+      }
+
+      /* ---------------- Wordbook ---------------- */
+
+      .v3c-wordbook-root {
+        width: 100%;
+        color: #172033;
+        font-family: inherit;
+      }
+
+      .v3c-wb-header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 14px;
+      }
+
+      .v3c-wb-header h2 {
+        margin: 0;
+        font-size: 1.18rem;
+        font-weight: 800;
+      }
+
+      .v3c-wb-header p {
+        margin: 4px 0 0;
+        color: #64748b;
+        font-size: .83rem;
+      }
+
+      .v3c-wb-count {
+        color: #64748b;
+        font-size: .82rem;
+        font-weight: 650;
+      }
+
+      .v3c-wb-filter-panel {
+        display: grid;
+        gap: 12px;
+        margin-bottom: 15px;
+        padding: 13px;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        background: #f8fafc;
+      }
+
+      .v3c-wb-filter-group {
+        display: grid;
+        gap: 7px;
+      }
+
+      .v3c-wb-filter-label {
+        color: #64748b;
+        font-size: .74rem;
+        font-weight: 800;
+        letter-spacing: .035em;
+        text-transform: uppercase;
+      }
+
+      .v3c-wb-smart-filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 9px 17px;
+      }
+
+      .v3c-wb-switch {
+        display: inline-flex;
+        gap: 7px;
+        align-items: center;
+        color: #475569;
+        font-size: .82rem;
+        cursor: pointer;
+      }
+
+      .v3c-wb-switch input {
+        accent-color: #526fbb;
+        width: 16px;
+        height: 16px;
+      }
+
+      .v3c-wb-search {
+        width: 100%;
+        min-height: 41px;
+        padding: 9px 12px;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        background: #fff;
+        color: #172033;
+        font: inherit;
+        font-size: .9rem;
+      }
+
+      .v3c-wb-search:focus,
+      .v3c-wb-note:focus {
+        outline: 2px solid rgba(82, 111, 187, .25);
+        border-color: #647fce;
+      }
+
+      .v3c-wb-add-tag {
+        border: 1px dashed #94a3b8;
+        background: #fff;
+        color: #475569;
+      }
+
+      .v3c-wb-batch {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 0 0 15px;
+      }
+
+      .v3c-wb-button {
+        min-height: 36px;
+        padding: 7px 11px;
+        font-size: .81rem;
+        font-weight: 650;
+      }
+
+      .v3c-wb-button-primary {
+        border-color: #526fbb;
+        background: #526fbb;
+        color: #fff;
+      }
+
+      .v3c-wb-button-primary:hover {
+        border-color: #405caa;
+        background: #405caa;
+        color: #fff;
+      }
+
+      .v3c-wb-button-danger {
+        color: #a33c45;
+      }
+
+      .v3c-wb-card-list {
+        display: grid;
+        gap: 11px;
+      }
+
+      .v3c-wb-card {
+        min-width: 0;
+        padding: 14px;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        background: #fff;
+      }
+
+      .v3c-wb-card-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 9px;
+      }
+
+      .v3c-wb-card-title {
+        min-width: 0;
+        margin: 0;
+        color: #172033;
+        font-size: 1.02rem;
+        font-weight: 800;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+
+      .v3c-wb-card-counterpart {
+        margin: 4px 0 0;
+        color: #475569;
+        font-size: .89rem;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+
+      .v3c-wb-card-pronunciation {
+        margin-top: 4px;
+        color: #64748b;
+        font-size: .8rem;
+      }
+
+      .v3c-wb-card-meaning {
+        margin-top: 7px;
+        color: #64748b;
+        font-size: .84rem;
+        line-height: 1.45;
+      }
+
+      .v3c-wb-card-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 11px 0;
+      }
+
+      .v3c-wb-card-tags .v3c-pill {
+        min-height: 27px;
+        padding: 4px 9px;
+        font-size: .73rem;
+      }
+
+      .v3c-wb-note-area {
+        margin-top: 9px;
+        padding-top: 9px;
+        border-top: 1px solid #edf0f5;
+      }
+
+      .v3c-wb-note-toggle {
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: #526fbb;
+        cursor: pointer;
+        font: inherit;
+        font-size: .82rem;
+        font-weight: 700;
+      }
+
+      .v3c-wb-note-editor {
+        display: none;
+        margin-top: 8px;
+      }
+
+      .v3c-wb-note-editor.is-open {
+        display: block;
+      }
+
+      .v3c-wb-note {
+        width: 100%;
+        min-height: 76px;
+        resize: vertical;
+        padding: 9px 10px;
+        border: 1px solid #cbd5e1;
+        border-radius: 9px;
+        background: #fff;
+        color: #172033;
+        font: inherit;
+        font-size: .86rem;
+        line-height: 1.45;
+      }
+
+      .v3c-wb-note-status {
+        display: block;
+        min-height: 17px;
+        margin-top: 3px;
+        color: #23835a;
+        font-size: .74rem;
+      }
+
+      .v3c-wb-card-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 7px;
+        margin-top: 11px;
+      }
+
+      .v3c-wb-card-actions .v3c-wb-button {
+        min-height: 33px;
+        padding: 6px 9px;
+        font-size: .77rem;
+      }
+
+      .v3c-wb-toast {
+        position: sticky;
+        bottom: 10px;
+        z-index: 2;
+        width: fit-content;
+        max-width: 100%;
+        margin: 12px auto 0;
+        padding: 9px 14px;
+        border: 1px solid #cbd5e1;
+        border-radius: 999px;
+        background: #172033;
+        color: #fff;
+        font-size: .82rem;
+        box-shadow: 0 5px 18px rgba(15, 23, 42, .18);
+      }
+
+      .v3c-wb-empty {
+        padding: 27px 17px;
+        border: 1px dashed #cbd5e1;
+        border-radius: 14px;
+        background: #fafcff;
+        color: #64748b;
+        text-align: center;
+        font-size: .88rem;
+        line-height: 1.6;
+      }
+
+      .v3c-wb-empty strong {
+        display: block;
+        margin-bottom: 6px;
+        color: #334155;
+        font-size: .98rem;
+      }
+
+      .v3c-wb-drill {
+        margin: 14px 0;
+        padding: 15px;
+        border: 1px solid #cbd5e1;
+        border-radius: 14px;
+        background: #f8fafc;
+      }
+
+      .v3c-wb-drill[hidden] {
+        display: none !important;
+      }
+
+      .v3c-wb-drill-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        color: #64748b;
+        font-size: .78rem;
+      }
+
+      .v3c-wb-drill-question {
+        margin: 15px 0;
+        color: #172033;
+        font-size: 1.22rem;
+        font-weight: 800;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+
+      .v3c-wb-drill-answer {
+        margin: 10px 0;
+        padding: 11px;
+        border-radius: 10px;
+        background: #fff;
+        color: #334155;
+        line-height: 1.55;
+        overflow-wrap: anywhere;
+      }
+
+      .v3c-wb-drill-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      @media (max-width: 560px) {
+        .v3c-search-overlay {
+          padding: 10px 8px;
+          align-items: flex-start;
+        }
+
+        .v3c-search-dialog {
+          max-height: calc(100vh - 20px);
+          border-radius: 14px;
+        }
+
+        .v3c-search-heading {
+          padding: 13px 13px 10px;
+        }
+
+        .v3c-search-input-wrap {
+          margin-left: 12px;
+          margin-right: 12px;
+        }
+
+        .v3c-search-pills {
+          padding-left: 12px;
+          padding-right: 12px;
+        }
+
+        .v3c-search-result {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 8px;
+        }
+
+        .v3c-result-actions {
+          flex-direction: row;
+          flex-wrap: wrap;
+          justify-content: flex-start;
+        }
+
+        .v3c-result-actions button {
+          min-width: 0;
+          flex: 1 1 auto;
+        }
+
+        .v3c-wb-card {
+          padding: 12px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .v3c-search-overlay *,
+        .v3c-wordbook-root * {
+          scroll-behavior: auto !important;
+          transition-duration: .01ms !important;
+          animation-duration: .01ms !important;
+        }
+      }
+    `;
+
+    DOC.head.appendChild(style);
+  }
+
+  installStyles();
+
+  /* ================================================================
+     SECTION A — GLOBAL OFFLINE SEARCH
+     ================================================================ */
+
+  /* ------------------------------------------------
+     A1. SearchIndex
+
+     Builds one unified index from:
+       - vowel and consonant tables
+       - ChapterRegistry
+       - Option B vocabulary and dialogues
+       - grammar tip cards
+       - sentence table
+       - personal bookmarks and notes
+
+     Index creation is lazy. Direction changes rebuild the
+     target/counterpart fields; manual rebuild is also exposed.
+     ------------------------------------------------ */
+
+  var SearchIndex = (function () {
+    var records = [];
+    var baseRecords = [];
+    var built = false;
+    var indexedDirection = "";
+    var nextRecordNumber = 0;
+
+    function pushRecord(record, base) {
+      if (!record) return;
+
+      if (!record.id) {
+        record.id = "v3c-index-" + (++nextRecordNumber);
+      }
+
+      records.push(record);
+      if (base !== false) baseRecords.push(record);
+    }
+
+    function buildLetterTable(tableId, anchor, label) {
+      var table = DOC.getElementById(tableId);
+      if (!table) return;
+
+      var rows = table.querySelectorAll("tr");
+
+      Array.prototype.forEach.call(rows, function (row, index) {
+        var cells = Array.prototype.slice.call(
+          row.querySelectorAll("td")
+        );
+
+        if (!cells.length) return;
+
+        var hi = getDatasetValue(row, [
+          "hi", "hindi", "devanagari"
+        ]);
+
+        var bn = getDatasetValue(row, [
+          "bn", "bangla", "bengali"
+        ]);
+
+        var roman = getDatasetValue(row, [
+          "roman", "sound", "pronunciation"
+        ]);
+
+        var note = getDatasetValue(row, ["note", "description"]);
+
+        cells.forEach(function (cell) {
+          var value = getTextFromNode(cell);
+          if (!value) return;
+
+          if (!hi && containsHindi(value)) hi = value;
+          else if (!bn && containsBangla(value)) bn = value;
+          else if (!roman && containsLatin(value) && value.length < 55) {
+            roman = value;
+          } else if (!note) {
+            note = value;
+          }
+        });
+
+        if (!hi && !bn && !roman) return;
+
+        var rowCategory = /consonant/i.test(
+          tableId + " " + row.className
+        ) ? "Consonants" : label;
+
+        var record = createRecord({
+          id: "letter:" + tableId + ":" + index,
+          category: "Letters",
+          type: rowCategory,
+          title: hi || bn || roman,
+          hi: hi,
+          bn: bn,
+          roman: roman,
+          english: note,
+          note: note,
+          snippet: note || roman || rowCategory,
+          allText: cells.map(getTextFromNode).join(" "),
+          anchor: anchor,
+          raw: row
+        });
+
+        record.letterGroup = rowCategory;
+        pushRecord(record, true);
+      });
+    }
+
+    function buildChapters() {
+      var registry = V.ChapterRegistry;
+      if (!registry) return;
+
+      var chapterSource = registry.chapters || registry.items || registry;
+      var chapters = getCollectionItems(chapterSource);
+
+      chapters.forEach(function (chapter, index) {
+        if (!chapter || typeof chapter !== "object") return;
+
+        var id = firstValue(chapter, [
+          "id", "chapterId", "slug", "key", "code"
+        ]) || String(index + 1);
+
+        var title = firstValue(chapter, [
+          "title", "name", "heading", "chapterTitle"
+        ]);
+
+        if (!title && typeof chapter.title === "object") {
+          title = getNestedStrings(chapter.title).join(" / ");
+        }
+
+        var fields = getNestedStrings(chapter);
+        var languageFields = inferFields(chapter);
+
+        var learn = [];
+        var compare = [];
+        var examples = [];
+
+        Object.keys(chapter).forEach(function (key) {
+          var lower = key.toLowerCase();
+          if (/learn|lesson|explanation|paragraph|content/.test(lower)) {
+            learn = learn.concat(getNestedStrings(chapter[key]));
+          }
+          if (/compare|contrast|difference/.test(lower)) {
+            compare = compare.concat(getNestedStrings(chapter[key]));
+          }
+          if (/example|sample/.test(lower)) {
+            examples = examples.concat(getNestedStrings(chapter[key]));
+          }
+        });
+
+        var detail = uniqueStrings(
+          learn.concat(compare).concat(examples).concat(fields)
+        ).join(" ");
+
+        var record = createRecord({
+          id: "chapter:" + id,
+          category: "Chapters",
+          type: "Chapters",
+          title: title || ("Chapter " + (index + 1)),
+          hi: languageFields.hi,
+          bn: languageFields.bn,
+          roman: languageFields.roman,
+          english: languageFields.english,
+          snippet: detail,
+          allText: detail,
+          chapterId: id,
+          anchor: ""
+        });
+
+        pushRecord(record, true);
+      });
+    }
+
+    function buildVocabulary() {
+      var vocab = V.B && V.B.VocabData;
+      if (!vocab) return;
+
+      var words = getCollectionItems(vocab.words);
+      var dialogues = getCollectionItems(vocab.dialogues);
+
+      words.forEach(function (item, index) {
+        if (!item) return;
+
+        var fields = inferFields(item);
+        var id = firstValue(item, [
+          "id", "wordId", "key", "slug"
+        ]) || String(index + 1);
+
+        var title = firstValue(item, [
+          "title", "word", "name", "hindi", "bangla", "hi", "bn"
+        ]);
+
+        pushRecord(createRecord({
+          id: "vocab:" + id,
+          category: "Vocab",
+          type: "Vocabulary",
+          title: title || fields.hi || fields.bn || ("Vocabulary " + (index + 1)),
+          hi: fields.hi,
+          bn: fields.bn,
+          roman: fields.roman,
+          english: fields.english,
+          snippet: fields.english || fields.allText,
+          allText: fields.allText,
+          raw: item
+        }), true);
+      });
+
+      dialogues.forEach(function (item, index) {
+        if (!item) return;
+
+        var fields = inferFields(item);
+        var id = firstValue(item, [
+          "id", "dialogueId", "key", "slug"
+        ]) || String(index + 1);
+
+        var title = firstValue(item, [
+          "title", "name", "topic", "situation"
+        ]) || ("Mini-dialogue " + (index + 1));
+
+        pushRecord(createRecord({
+          id: "dialogue:" + id,
+          category: "Vocab",
+          type: "Vocabulary",
+          title: title,
+          hi: fields.hi,
+          bn: fields.bn,
+          roman: fields.roman,
+          english: fields.english,
+          snippet: fields.allText,
+          allText: fields.allText,
+          raw: item
+        }), true);
+      });
+    }
+
+    function buildGrammar() {
+      var root = DOC.getElementById("tipGroups");
+      if (!root) return;
+
+      var candidates = root.querySelectorAll(
+        ".tip-card, .tip, [data-tip], article, li"
+      );
+
+      if (!candidates.length) {
+        candidates = root.children;
+      }
+
+      Array.prototype.forEach.call(candidates, function (node, index) {
+        if (!isElement(node)) return;
+
+        /* Avoid indexing a parent and all its nested cards twice. */
+        if (node.parentElement &&
+            node.parentElement !== root &&
+            node.parentElement.closest(".tip-card, .tip, [data-tip], article, li")) {
+          return;
+        }
+
+        var content = getTextFromNode(node);
+        if (!content) return;
+
+        var fields = inferFields({
+          text: content,
+          title: node.getAttribute("data-title") || ""
+        });
+
+        var heading = node.querySelector(
+          "h1, h2, h3, h4, strong, .title"
+        );
+
+        var record = createRecord({
+          id: "grammar:tip:" + index,
+          category: "Grammar",
+          type: "Grammar",
+          title: getTextFromNode(heading) || "Grammar tip",
+          hi: fields.hi,
+          bn: fields.bn,
+          roman: fields.roman,
+          english: fields.english,
+          snippet: content,
+          allText: content,
+          anchor: "grammar",
+          raw: node
+        });
+
+        pushRecord(record, true);
+      });
+    }
+
+    function buildSentences() {
+      var table = DOC.getElementById("sentenceRows");
+      if (!table) return;
+
+      var rows = table.querySelectorAll("tr");
+
+      Array.prototype.forEach.call(rows, function (row, index) {
+        var cells = Array.prototype.slice.call(
+          row.querySelectorAll("td")
+        );
+
+        if (!cells.length) return;
+
+        var values = cells.map(getTextFromNode).filter(Boolean);
+        if (!values.length) return;
+
+        var hi = "";
+        var bn = "";
+        var roman = "";
+        var english = "";
+
+        values.forEach(function (value) {
+          if (!hi && containsHindi(value)) hi = value;
+          else if (!bn && containsBangla(value)) bn = value;
+          else if (!roman && containsLatin(value) && value.length < 65) {
+            roman = value;
+          } else if (!english) {
+            english = value;
+          }
+        });
+
+        var record = createRecord({
+          id: "sentence:" + index,
+          category: "Sentences",
+          type: "Sentences",
+          title: hi || bn || values[0],
+          hi: hi,
+          bn: bn,
+          roman: roman,
+          english: english,
+          snippet: values.join(" · "),
+          allText: values.join(" "),
+          anchor: "sentences",
+          raw: row
+        });
+
+        pushRecord(record, true);
+      });
+    }
+
+    function findBaseRecord(id, bookmark) {
+      if (id) {
+        for (var i = 0; i < baseRecords.length; i++) {
+          if (baseRecords[i].id === id ||
+              baseRecords[i].id === "vocab:" + id ||
+              baseRecords[i].id === "letter:" + id) {
+            return baseRecords[i];
+          }
+        }
+      }
+
+      var raw = bookmark && typeof bookmark === "object"
+        ? (bookmark.item || bookmark.data || bookmark.record ||
+           bookmark.content || bookmark)
+        : null;
+
+      if (raw && typeof raw === "object") {
+        var title = firstValue(raw, ["title", "word", "name", "text"]);
+        var hi = firstValue(raw, ["hi", "hindi", "devanagari"]);
+        var bn = firstValue(raw, ["bn", "bangla", "bengali"]);
+
+        for (var j = 0; j < baseRecords.length; j++) {
+          var candidate = baseRecords[j];
+
+          if ((title && title === candidate.title) ||
+              (hi && hi === candidate.hi && bn && bn === candidate.bn)) {
+            return candidate;
+          }
+        }
+      }
+
+      return null;
+    }
+
+    function buildSavedRecords() {
+      var saved = getBookmarksList();
+
+      saved.forEach(function (bookmark, index) {
+        var bookmarkId = getBookmarkId(bookmark);
+        if (!bookmarkId) bookmarkId = "saved-item-" + index;
+
+        var base = findBaseRecord(bookmarkId, bookmark);
+        var raw = bookmark && typeof bookmark === "object"
+          ? (bookmark.item || bookmark.data || bookmark.record ||
+             bookmark.content || bookmark)
+          : {};
+
+        var fields = inferFields(raw || {});
+        var note = getBookmarkNote(bookmark);
+        var tags = tagsForBookmark(bookmark);
+
+        var savedRecord = createRecord({
+          id: "saved:" + bookmarkId,
+          bookmarkId: bookmarkId,
+          category: "Saved",
+          type: base ? base.type : classifyType(
+            raw && (raw.type || raw.category),
+            "Vocabulary"
+          ),
+          title: base ? base.title : (
+            firstValue(raw, ["title", "word", "name", "text"]) ||
+            fields.hi || fields.bn || bookmarkId
+          ),
+          hi: base ? base.hi : fields.hi,
+          bn: base ? base.bn : fields.bn,
+          roman: base ? base.roman : fields.roman,
+          english: base ? base.english : fields.english,
+          note: note,
+          tags: tags,
+          snippet: note || (base && base.snippet) || fields.allText,
+          allText: [
+            base ? base.allText : fields.allText,
+            note,
+            tags.join(" ")
+          ].join(" "),
+          chapterId: base ? base.chapterId : "",
+          anchor: base ? base.anchor : "",
+          raw: bookmark
+        });
+
+        savedRecord.sourceId = bookmarkId;
+        savedRecord.originalCategory = base
+          ? base.category
+          : savedRecord.type;
+
+        pushRecord(savedRecord, false);
+      });
+    }
+
+    function rebuild() {
+      records = [];
+      baseRecords = [];
+      nextRecordNumber = 0;
+
+      buildLetterTable("vowelRows", "vowels", "Vowels");
+      buildLetterTable("consonantRows", "consonants", "Consonants");
+      buildChapters();
+      buildVocabulary();
+      buildGrammar();
+      buildSentences();
+      buildSavedRecords();
+
+      indexedDirection = getDirection();
+      built = true;
+
+      return records.length;
+    }
+
+    function ensureFresh() {
+      if (!built || indexedDirection !== getDirection()) {
+        rebuild();
+      }
+    }
+
+    function scoreRecord(record, query) {
+      if (!query) return 1;
+
+      var queryFolded = foldText(query);
+      var queryRoman = foldRoman(query);
+
+      if (!queryFolded && !queryRoman) return 0;
+
+      var fields = [
+        record.title,
+        record.hi,
+        record.bn,
+        record.roman,
+        record.english,
+        record.note,
+        record.tags && record.tags.join(" "),
+        record.allText
+      ];
+
+      var score = 0;
+      var allTokens = queryFolded.split(/\s+/).filter(Boolean);
+      var tokenHits = 0;
+
+      fields.forEach(function (field) {
+        if (!field) return;
+
+        var folded = foldText(field);
+        var roman = foldRoman(field);
+
+        if (folded === queryFolded || roman === queryRoman) {
+          score = Math.max(score, 1200);
+        } else if (
+          folded.indexOf(queryFolded) === 0 ||
+          roman.indexOf(queryRoman) === 0
+        ) {
+          score = Math.max(score, 950);
+        } else if (
+          folded.indexOf(queryFolded) !== -1 ||
+          roman.indexOf(queryRoman) !== -1
+        ) {
+          score = Math.max(score, 650);
+        }
+
+        allTokens.forEach(function (token) {
+          if (!token) return;
+          var tokenRoman = foldRoman(token);
+
+          if (folded.indexOf(token) !== -1 ||
+              roman.indexOf(tokenRoman) !== -1) {
+            tokenHits++;
+          }
+        });
+      });
+
+      if (allTokens.length) {
+        var coverage = tokenHits / allTokens.length;
+        score += Math.min(coverage, 1) * 180;
+      }
+
+      /* Give stronger weight to names and pronunciations. */
+      if (foldText(record.title) === queryFolded) score += 160;
+      if (foldRoman(record.roman) === queryRoman) score += 120;
+
+      return score;
+    }
+
+    function categoryMatches(record, category) {
+      if (!category || category === "All") return true;
+
+      if (category === "Vocab") {
+        return record.category === "Vocab";
+      }
+
+      return record.category === category;
+    }
+
+    function search(query, category, limit) {
+      ensureFresh();
+
+      limit = limit || SEARCH_LIMIT;
+
+      var results = records.map(function (record) {
+        return {
+          record: record,
+          score: scoreRecord(record, query)
+        };
+      }).filter(function (item) {
+        return item.score > 0 &&
+          categoryMatches(item.record, category);
+      });
+
+      results.sort(function (a, b) {
+        if (b.score !== a.score) return b.score - a.score;
+
+        /* Stable category order when scores are equal. */
+        return a.record.title.localeCompare(b.record.title);
+      });
+
+      return results.slice(0, limit).map(function (item) {
+        return item.record;
+      });
+    }
+
+    function getRecords() {
+      ensureFresh();
+      return records.slice();
+    }
+
+    function getBaseRecords() {
+      ensureFresh();
+      return baseRecords.slice();
+    }
+
+    return {
+      rebuild: rebuild,
+      ensureFresh: ensureFresh,
+      search: search,
+      getRecords: getRecords,
+      getBaseRecords: getBaseRecords
+    };
+  })();
+
+  C.SearchIndex = SearchIndex;
+
+  /* ------------------------------------------------
+     A2. SearchModal
+     ------------------------------------------------ */
+
+  var SearchModal = (function () {
+    var overlay = null;
+    var input = null;
+    var clearButton = null;
+    var resultsNode = null;
+    var pillsNode = null;
+    var activeCategory = "All";
+    var isOpen = false;
+    var lastDirection = "";
+    var keyHandlerInstalled = false;
+
+    var LABELS = {
+      en: {
+        title: "Search the study studio",
+        subtitle: "Search letters, chapters, vocabulary, grammar and your saved notes.",
+        input: "Search in Hindi, Bangla, English or Roman pronunciation",
+        close: "Close search",
+        clear: "Clear search",
+        all: "All",
+        letters: "Letters",
+        vocab: "Vocab",
+        chapters: "Chapters",
+        grammar: "Grammar",
+        sentences: "Sentences",
+        saved: "Saved",
+        listen: "🔊 Listen",
+        bookmark: "☆ Bookmark",
+        bookmarked: "★ Saved",
+        open: "Open / Jump →",
+        noResults: "No matching study items",
+        noResultsDetail: "Try another spelling, script, English meaning or Roman pronunciation.",
+        start: "Start typing to search across your study content.",
+        resultCount: "results",
+        savedOnly: "Saved item"
+      },
+      hi: {
+        title: "अध्ययन सामग्री खोजें",
+        subtitle: "अक्षर, अध्याय, शब्दावली, व्याकरण और अपने नोट्स खोजें।",
+        input: "हिंदी, বাংলা, English या Roman उच्चारण से खोजें",
+        close: "खोज बंद करें",
+        clear: "खोज मिटाएँ",
+        all: "सभी",
+        letters: "अक्षर",
+        vocab: "शब्दावली",
+        chapters: "अध्याय",
+        grammar: "व्याकरण",
+        sentences: "वाक्य",
+        saved: "सहेजे गए",
+        listen: "🔊 सुनें",
+        bookmark: "☆ सहेजें",
+        bookmarked: "★ सहेजा",
+        open: "खोलें / जाएँ →",
+        noResults: "कोई परिणाम नहीं मिला",
+        noResultsDetail: "दूसरी वर्तनी, लिपि, अर्थ या Roman उच्चारण आज़माएँ।",
+        start: "अपनी अध्ययन सामग्री खोजने के लिए लिखना शुरू करें।",
+        resultCount: "परिणाम",
+        savedOnly: "सहेजी गई सामग्री"
+      },
+      bn: {
+        title: "পড়ার উপকরণ খুঁজুন",
+        subtitle: "অক্ষর, অধ্যায়, শব্দভাণ্ডার, ব্যাকরণ এবং নিজের নোট খুঁজুন।",
+        input: "হিন্দি, বাংলা, English অথবা Roman উচ্চারণ দিয়ে খুঁজুন",
+        close: "সার্চ বন্ধ করুন",
+        clear: "সার্চ মুছুন",
+        all: "সব",
+        letters: "অক্ষর",
+        vocab: "শব্দভাণ্ডার",
+        chapters: "অধ্যায়",
+        grammar: "ব্যাকরণ",
+        sentences: "বাক্য",
+        saved: "সংরক্ষিত",
+        listen: "🔊 শুনুন",
+        bookmark: "☆ সংরক্ষণ",
+        bookmarked: "★ সংরক্ষিত",
+        open: "খুলুন / যান →",
+        noResults: "কোনো ফলাফল পাওয়া যায়নি",
+        noResultsDetail: "অন্য বানান, লিপি, অর্থ অথবা Roman উচ্চারণ চেষ্টা করুন।",
+        start: "পড়ার উপকরণ খুঁজতে লেখা শুরু করুন।",
+        resultCount: "টি ফলাফল",
+        savedOnly: "সংরক্ষিত উপকরণ"
+      }
+    };
+
+    function t(key) {
+      var language = getUILanguage();
+      return LABELS[language][key] || LABELS.en[key] || key;
+    }
+
+    function categoryLabel(category) {
+      var map = {
+        All: "all",
+        Letters: "letters",
+        Vocab: "vocab",
+        Chapters: "chapters",
+        Grammar: "grammar",
+        Sentences: "sentences",
+        Saved: "saved"
+      };
+      return t(map[category] || "all");
+    }
+
+    function build() {
+      if (overlay) return;
+
+      overlay = makeElement("div", "v3c-search-overlay");
+      overlay.hidden = true;
+      overlay.setAttribute("data-no-speech", "true");
+      overlay.setAttribute("aria-hidden", "true");
+
+      var dialog = makeElement("div", "v3c-search-dialog");
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-modal", "true");
+      dialog.setAttribute("aria-labelledby", "v3c-search-title");
+
+      var heading = makeElement("div", "v3c-search-heading");
+      var titleWrap = makeElement("div", "");
+
+      var title = makeElement("h2", "", t("title"));
+      title.id = "v3c-search-title";
+
+      var subtitle = makeElement("p", "", t("subtitle"));
+
+      append(titleWrap, title);
+      append(titleWrap, subtitle);
+
+      var close = makeElement("button", "v3c-search-close", "×");
+      close.type = "button";
+      close.setAttribute("aria-label", t("close"));
+      close.addEventListener("click", closeModal);
+
+      append(heading, titleWrap);
+      append(heading, close);
+
+      var inputWrap = makeElement("div", "v3c-search-input-wrap");
+
+      input = makeElement("input", "v3c-search-input");
+      input.type = "search";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.setAttribute("aria-label", t("input"));
+
+      clearButton = makeElement("button", "v3c-search-clear", "✕");
+      clearButton.type = "button";
+      clearButton.setAttribute("aria-label", t("clear"));
+      clearButton.addEventListener("click", function () {
+        input.value = "";
+        renderResults();
+        input.focus();
+      });
+
+      input.addEventListener("input", renderResults);
+
+      append(inputWrap, input);
+      append(inputWrap, clearButton);
+
+      pillsNode = makeElement("div", "v3c-search-pills");
+
+      resultsNode = makeElement("div", "v3c-search-results");
+      resultsNode.setAttribute("aria-live", "polite");
+
+      append(dialog, heading);
+      append(dialog, inputWrap);
+      append(dialog, pillsNode);
+      append(dialog, resultsNode);
+      append(overlay, dialog);
+
+      overlay.addEventListener("click", function (event) {
+        if (event.target === overlay) closeModal();
+      });
+
+      DOC.body.appendChild(overlay);
+      renderPills();
+      renderResults();
+
+      if (!keyHandlerInstalled) {
+        DOC.addEventListener("keydown", onDocumentKeydown);
+        keyHandlerInstalled = true;
+      }
+
+      /* Header search trigger: supports common host button conventions. */
+      DOC.addEventListener("click", function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+
+        var trigger = target.closest(
+          "[data-open-search], [data-action='search'], " +
+          "#searchButton, #globalSearchButton, .search-trigger, " +
+          "button[aria-label*='search' i], button[title*='search' i]"
+        );
+
+        if (!trigger) return;
+        event.preventDefault();
+        openModal();
+      });
+    }
+
+    function renderPills() {
+      if (!pillsNode) return;
+
+      pillsNode.textContent = "";
+
+      var categories = [
+        "All", "Letters", "Vocab", "Chapters",
+        "Grammar", "Sentences", "Saved"
+      ];
+
+      categories.forEach(function (category) {
+        var button = makeElement(
+          "button",
+          "v3c-pill",
+          categoryLabel(category)
+        );
+
+        button.type = "button";
+        button.setAttribute(
+          "aria-pressed",
+          activeCategory === category ? "true" : "false"
+        );
+
+        button.addEventListener("click", function () {
+          activeCategory = category;
+          renderPills();
+          renderResults();
+        });
+
+        append(pillsNode, button);
+      });
+    }
+
+    function getDisplayText(record) {
+      var target = getTargetLanguage();
+
+      var primary = target === "bn"
+        ? (record.bn || record.hi || record.primary || record.title)
+        : (record.hi || record.bn || record.primary || record.title);
+
+      var counterpart = target === "bn"
+        ? record.hi
+        : record.bn;
+
+      return {
+        primary: clean(primary),
+        counterpart: clean(counterpart),
+        roman: clean(record.roman)
+      };
+    }
+
+    function bookmarkResult(record) {
+      var id = record.bookmarkId || record.sourceId || record.id;
+      if (!id) return;
+
+      if (hasBookmark(id)) {
+        safeCall(BOOKMARKS.remove, BOOKMARKS, [id]);
+      } else {
+        /*
+          The record object includes its stable ID and source content.
+          This lets the bookmark store retain enough data for custom
+          or dynamically indexed items as well as built-in content.
+        */
+        safeCall(BOOKMARKS.toggle, BOOKMARKS, [{
+          id: id,
+          itemId: id,
+          type: record.type,
+          category: record.category,
+          title: record.title,
+          hi: record.hi,
+          bn: record.bn,
+          roman: record.roman,
+          english: record.english,
+          note: record.note || "",
+          tags: record.tags || [],
+          item: record.raw || null
+        }]);
+      }
+
+      SearchIndex.rebuild();
+      renderResults();
+    }
+
+    function openRecord(record) {
+      closeModal();
+
+      if (!record) return;
+
+      if (record.category === "Chapters" && record.chapterId) {
+        safeCall(
+          V.ChaptersUI && V.ChaptersUI.openChapter,
+          V.ChaptersUI,
+          [record.chapterId]
+        );
+        return;
+      }
+
+      if (record.category === "Vocab") {
+        safeCall(
+          V.B && V.B.navigateTo,
+          V.B,
+          ["vocab"]
+        );
+        return;
+      }
+
+      if (record.category === "Saved") {
+        var originalCategory = record.originalCategory || record.type;
+
+        if (originalCategory === "Chapters" && record.chapterId) {
+          safeCall(V.ChaptersUI && V.ChaptersUI.openChapter,
+            V.ChaptersUI, [record.chapterId]);
+          return;
+        }
+
+        if (originalCategory === "Vocabulary") {
+          safeCall(V.B && V.B.navigateTo, V.B, ["vocab"]);
+          return;
+        }
+      }
+
+      if (record.category === "Grammar" || record.type === "Grammar") {
+        smoothScrollTo("#grammar");
+        return;
+      }
+
+      if (record.category === "Sentences" || record.type === "Sentences") {
+        smoothScrollTo("#sentences");
+        return;
+      }
+
+      if (record.category === "Letters") {
+        smoothScrollTo(record.anchor === "consonants"
+          ? "#consonants"
+          : "#vowels");
+        return;
+      }
+
+      if (record.anchor) {
+        smoothScrollTo("#" + record.anchor);
+      }
+    }
+
+    function makeResultRow(record) {
+      var row = makeElement("article", "v3c-search-result");
+      var main = makeElement("div", "v3c-search-result-main");
+      var meta = makeElement("div", "v3c-result-meta");
+
+      var badge = makeElement(
+        "span",
+        "v3c-category-badge",
+        categoryLabel(record.category)
+      );
+
+      append(meta, badge);
+
+      var display = getDisplayText(record);
+
+      var heading = makeElement(
+        "h3",
+        "v3c-result-title",
+        display.primary || record.title
+      );
+
+      var secondaryText = display.counterpart;
+      if (display.roman) {
+        secondaryText += secondaryText ? " · " : "";
+        secondaryText += display.roman;
+      }
+
+      var secondary = makeElement(
+        "p",
+        "v3c-result-counterpart",
+        secondaryText
+      );
+
+      var snippet = makeElement(
+        "p",
+        "v3c-result-snippet",
+        truncate(record.note || record.snippet || record.english)
+      );
+
+      append(main, meta);
+      append(main, heading);
+      if (secondaryText) append(main, secondary);
+      if (snippet.textContent) append(main, snippet);
+
+      var actions = makeElement("div", "v3c-result-actions");
+
+      var listen = makeElement("button", "", t("listen"));
+      listen.type = "button";
+      listen.addEventListener("click", function () {
+        speakRecord(record);
+      });
+
+      var bookmarkId = record.bookmarkId || record.sourceId || record.id;
+      var isSaved = hasBookmark(bookmarkId);
+
+      var bookmark = makeElement(
+        "button",
+        "",
+        isSaved ? t("bookmarked") : t("bookmark")
+      );
+      bookmark.type = "button";
+      bookmark.setAttribute("aria-pressed", isSaved ? "true" : "false");
+      bookmark.addEventListener("click", function () {
+        bookmarkResult(record);
+      });
+
+      var open = makeElement("button", "", t("open"));
+      open.type = "button";
+      open.addEventListener("click", function () {
+        openRecord(record);
+      });
+
+      append(actions, listen);
+      append(actions, bookmark);
+      append(actions, open);
+
+      append(row, main);
+      append(row, actions);
+
+      return row;
+    }
+
+    function renderResults() {
+      if (!resultsNode || !input) return;
+
+      resultsNode.textContent = "";
+
+      var query = clean(input.value);
+      var results = SearchIndex.search(
+        query,
+        activeCategory,
+        SEARCH_LIMIT
+      );
+
+      if (!query) {
+        var start = makeElement("div", "v3c-empty");
+        start.textContent = t("start");
+        append(resultsNode, start);
+        return;
+      }
+
+      if (!results.length) {
+        var empty = makeElement("div", "v3c-empty");
+        var strong = makeElement("strong", "", t("noResults"));
+        var detail = makeElement("div", "", t("noResultsDetail"));
+
+        append(empty, strong);
+        append(empty, detail);
+        append(resultsNode, empty);
+        return;
+      }
+
+      results.forEach(function (record) {
+        append(resultsNode, makeResultRow(record));
+      });
+    }
+
+    function openModal() {
+      build();
+
+      if (isOpen) {
+        input.focus();
+        return;
+      }
+
+      if (lastDirection !== getDirection()) {
+        SearchIndex.rebuild();
+        lastDirection = getDirection();
+      } else {
+        SearchIndex.ensureFresh();
+      }
+
+      isOpen = true;
+      overlay.hidden = false;
+      overlay.setAttribute("aria-hidden", "false");
+
+      safeCall(UI.lockScroll, UI, []);
+
+      renderPills();
+      renderResults();
+
+      var isTouch = false;
+      try {
+        isTouch = window.matchMedia &&
+          window.matchMedia("(pointer: coarse)").matches;
+      } catch (err) {}
+
+      if (!isTouch) {
+        window.setTimeout(function () {
+          if (isOpen && input) input.focus();
+        }, 30);
+      }
+    }
+
+    function closeModal() {
+      if (!overlay || !isOpen) return;
+
+      isOpen = false;
+      overlay.hidden = true;
+      overlay.setAttribute("aria-hidden", "true");
+
+      safeCall(UI.unlockScroll, UI, []);
+    }
+
+    function onDocumentKeydown(event) {
+      var key = event.key || "";
+
+      if (key === "Escape" && isOpen) {
+        event.preventDefault();
+        closeModal();
+        return;
+      }
+
+      if ((event.ctrlKey || event.metaKey) &&
+          key.toLowerCase() === "k") {
+        event.preventDefault();
+        openModal();
+      }
+    }
+
+    function rebuildIndex() {
+      var count = SearchIndex.rebuild();
+      lastDirection = getDirection();
+
+      if (isOpen) renderResults();
+      return count;
+    }
+
+    return {
+      open: openModal,
+      close: closeModal,
+      rebuildIndex: rebuildIndex
+    };
+  })();
+
+  C.SearchModal = SearchModal;
+
+  /* ================================================================
+     SECTION B — PERSONAL WORDBOOK & ADVANCED FAVOURITES
+     ================================================================ */
+
+  var WordbookUI = (function () {
+    var rootNode = null;
+    var mounted = false;
+
+    var state = {
+      type: "All",
+      tag: "All",
+      keyword: "",
+      weakOnly: false,
+      notesOnly: false,
+      openNotes: Object.create(null),
+      drillItems: [],
+      drillIndex: 0,
+      drillRevealed: false,
+      drillActive: false
+    };
+
+    var drillNode = null;
+    var cardsNode = null;
+    var countNode = null;
+    var toastNode = null;
+    var toastTimer = null;
+
+    var LABELS = {
+      en: {
+        title: "My Wordbook",
+        subtitle: "Your saved letters, words, grammar, sentences and chapters.",
+        all: "All",
+        letters: "Letters",
+        vocabulary: "Vocabulary",
+        grammar: "Grammar",
+        sentences: "Sentences",
+        flashcards: "Flashcards",
+        chapters: "Chapters",
+        filterByType: "CONTENT TYPE",
+        filterByTags: "FILTER BY TAG",
+        allTags: "All tags",
+        newTag: "+ New Tag",
+        smart: "SMART REVIEW",
+        weak: "Weak in SRS Only",
+        notes: "With Personal Notes Only",
+        search: "Search your saved items, notes and tags",
+        sendAll: "Send All Filtered to Revision",
+        quickReview: "Quick Review Filtered (Flash Drill)",
+        listen: "🔊 Listen",
+        note: "Personal note",
+        addNote: "＋ Add / edit personal note",
+        saved: "Saved ✓",
+        revision: "Send to Revision",
+        jump: "Jump to Source →",
+        remove: "Remove ★",
+        emptyTitle: "Your Wordbook is empty",
+        emptyText: "Tap ☆ on any letter, word, sentence, grammar card or search result to save it here. You can also add personal notes and tags to saved items.",
+        globalSearch: "Open Global Search 🔍",
+        noMatches: "No saved items match these filters.",
+        noMatchesDetail: "Change the content type, tag, review filters or search words.",
+        count: "saved items",
+        sent: "item(s) sent to revision.",
+        nothingToSend: "There are no filtered items to send.",
+        noDrill: "There are no filtered items to review.",
+        drillTitle: "Flash Drill",
+        card: "Card",
+        reveal: "Reveal answer",
+        knew: "✓ Got it",
+        missed: "× Need practice",
+        next: "Next card",
+        finished: "Review complete",
+        finishedDetail: "You have reviewed all filtered favourites.",
+        cancel: "End review",
+        weak: "Weak",
+        tagAdded: "Tag added",
+        tagPrompt: "Enter a name for your new tag:",
+        reviewSaved: "Review result recorded."
+      },
+      hi: {
+        title: "मेरी शब्द-पुस्तिका",
+        subtitle: "आपके सहेजे गए अक्षर, शब्द, व्याकरण, वाक्य और अध्याय।",
+        all: "सभी",
+        letters: "अक्षर",
+        vocabulary: "शब्दावली",
+        grammar: "व्याकरण",
+        sentences: "वाक्य",
+        flashcards: "फ्लैशकार्ड",
+        chapters: "अध्याय",
+        filterByType: "सामग्री का प्रकार",
+        filterByTags: "टैग से फ़िल्टर करें",
+        allTags: "सभी टैग",
+        newTag: "+ नया टैग",
+        smart: "स्मार्ट रिव्यू",
+        weak: "केवल SRS में कमज़ोर",
+        notes: "केवल व्यक्तिगत नोट वाले",
+        search: "सहेजी गई सामग्री, नोट्स और टैग खोजें",
+        sendAll: "सभी फ़िल्टर किए गए रिव्यू में भेजें",
+        quickReview: "फ़िल्टर की गई सामग्री का अभ्यास",
+        listen: "🔊 सुनें",
+        note: "व्यक्तिगत नोट",
+        addNote: "＋ व्यक्तिगत नोट जोड़ें / बदलें",
+        saved: "सहेजा गया ✓",
+        revision: "रिव्यू में भेजें",
+        jump: "स्रोत पर जाएँ →",
+        remove: "हटाएँ ★",
+        emptyTitle: "आपकी शब्द-पुस्तिका खाली है",
+        emptyText: "किसी भी अक्षर, शब्द, वाक्य, व्याकरण कार्ड या खोज परिणाम पर ☆ दबाकर उसे यहाँ सहेजें। आप व्यक्तिगत नोट और टैग भी जोड़ सकते हैं।",
+        globalSearch: "ग्लोबल सर्च खोलें 🔍",
+        noMatches: "इन फ़िल्टरों से कोई सहेजी गई सामग्री नहीं मिली।",
+        noMatchesDetail: "प्रकार, टैग, रिव्यू फ़िल्टर या खोज शब्द बदलें।",
+        count: "सहेजी गई सामग्री",
+        sent: "आइटम रिव्यू में भेजे गए।",
+        nothingToSend: "भेजने के लिए कोई फ़िल्टर की गई सामग्री नहीं है।",
+        noDrill: "अभ्यास के लिए कोई फ़िल्टर की गई सामग्री नहीं है।",
+        drillTitle: "अभ्यास",
+        card: "कार्ड",
+        reveal: "उत्तर दिखाएँ",
+        knew: "✓ आता था",
+        missed: "× फिर अभ्यास करें",
+        next: "अगला कार्ड",
+        finished: "अभ्यास पूरा हुआ",
+        finishedDetail: "आपने सभी फ़िल्टर किए गए पसंदीदा आइटम देख लिए हैं।",
+        cancel: "अभ्यास समाप्त करें",
+        weak: "कमज़ोर",
+        tagAdded: "टैग जोड़ा गया",
+        tagPrompt: "नए टैग का नाम लिखें:",
+        reviewSaved: "रिव्यू परिणाम सहेजा गया।"
+      },
+      bn: {
+        title: "আমার শব্দভাণ্ডার",
+        subtitle: "আপনার সংরক্ষিত অক্ষর, শব্দ, ব্যাকরণ, বাক্য এবং অধ্যায়।",
+        all: "সব",
+        letters: "অক্ষর",
+        vocabulary: "শব্দভাণ্ডার",
+        grammar: "ব্যাকরণ",
+        sentences: "বাক্য",
+        flashcards: "ফ্ল্যাশকার্ড",
+        chapters: "অধ্যায়",
+        filterByType: "বিষয়বস্তুর ধরন",
+        filterByTags: "ট্যাগ দিয়ে বাছুন",
+        allTags: "সব ট্যাগ",
+        newTag: "+ নতুন ট্যাগ",
+        smart: "স্মার্ট রিভিউ",
+        weak: "শুধু SRS-এ দুর্বল",
+        notes: "শুধু ব্যক্তিগত নোটসহ",
+        search: "সংরক্ষিত বিষয়, নোট এবং ট্যাগ খুঁজুন",
+        sendAll: "বাছাই করা সবকিছু রিভিশনে পাঠান",
+        quickReview: "বাছাই করা বিষয় অনুশীলন করুন",
+        listen: "🔊 শুনুন",
+        note: "ব্যক্তিগত নোট",
+        addNote: "＋ ব্যক্তিগত নোট যোগ / সম্পাদনা",
+        saved: "সংরক্ষিত ✓",
+        revision: "রিভিশনে পাঠান",
+        jump: "উৎসে যান →",
+        remove: "সরান ★",
+        emptyTitle: "আপনার শব্দভাণ্ডার খালি",
+        emptyText: "যে কোনো অক্ষর, শব্দ, বাক্য, ব্যাকরণ কার্ড বা সার্চ ফলাফলে ☆ চাপুন। সেটি এখানে সংরক্ষিত হবে। আপনি ব্যক্তিগত নোট ও ট্যাগও যোগ করতে পারবেন।",
+        globalSearch: "গ্লোবাল সার্চ খুলুন 🔍",
+        noMatches: "এই ফিল্টারে কোনো সংরক্ষিত বিষয় পাওয়া যায়নি।",
+        noMatchesDetail: "বিষয়বস্তু, ট্যাগ, রিভিউ ফিল্টার অথবা সার্চ শব্দ বদলান।",
+        count: "টি সংরক্ষিত বিষয়",
+        sent: "টি বিষয় রিভিশনে পাঠানো হয়েছে।",
+        nothingToSend: "পাঠানোর মতো কোনো বাছাই করা বিষয় নেই।",
+        noDrill: "অনুশীলনের জন্য কোনো বাছাই করা বিষয় নেই।",
+        drillTitle: "অনুশীলন",
+        card: "কার্ড",
+        reveal: "উত্তর দেখান",
+        knew: "✓ পেরেছি",
+        missed: "× আবার অনুশীলন",
+        next: "পরের কার্ড",
+        finished: "অনুশীলন সম্পূর্ণ",
+        finishedDetail: "আপনি বাছাই করা সব পছন্দের বিষয় অনুশীলন করেছেন।",
+        cancel: "অনুশীলন বন্ধ করুন",
+        weak: "দুর্বল",
+        tagAdded: "ট্যাগ যোগ হয়েছে",
+        tagPrompt: "নতুন ট্যাগের নাম লিখুন:",
+        reviewSaved: "রিভিউ ফলাফল সংরক্ষিত হয়েছে।"
+      }
+    };
+
+    function t(key) {
+      var language = getUILanguage();
+      return LABELS[language][key] || LABELS.en[key] || key;
+    }
+
+    function typeLabel(type) {
+      var map = {
+        All: "all",
+        Letters: "letters",
+        Vocabulary: "vocabulary",
+        Grammar: "grammar",
+        Sentences: "sentences",
+        Flashcards: "flashcards",
+        Chapters: "chapters"
+      };
+
+      return t(map[type] || "all");
+    }
+
+    function resolveHost(supplied) {
+      if (isElement(supplied)) return supplied;
+
+      if (typeof supplied === "string") {
+        var selected = DOC.querySelector(supplied);
+        if (selected) return selected;
+      }
+
+      var section = DOC.getElementById("v2b-studio-section");
+      if (!section) return null;
+
+      var candidates = [
+        '[data-tab-panel="wordbook"]',
+        '[data-panel="wordbook"]',
+        '[data-tab-content="wordbook"]',
+        '#wordbook-tab',
+        '#wordbookTab',
+        '#v2b-wordbook',
+        '#v2b-wordbook-tab',
+        '.wordbook-tab-panel',
+        '.wordbook-panel'
+      ];
+
+      for (var i = 0; i < candidates.length; i++) {
+        var found = section.querySelector(candidates[i]);
+        if (found && !/^(BUTTON|A)$/.test(found.tagName)) {
+          return found;
+        }
+      }
+
+      var possiblePanels = section.querySelectorAll('[role="tabpanel"]');
+      for (var j = 0; j < possiblePanels.length; j++) {
+        var panel = possiblePanels[j];
+        var marker = (
+          panel.id + " " +
+          panel.className + " " +
+          panel.getAttribute("aria-label") + " " +
+          panel.getAttribute("data-tab")
+        ).toLowerCase();
+
+        if (marker.indexOf("wordbook") !== -1 ||
+            marker.indexOf("word-book") !== -1) {
+          return panel;
+        }
+      }
+
+      /* If the host has not supplied a dedicated panel yet, create
+         a dedicated mount point within the studio section. */
+      var fallback = DOC.getElementById("v3c-wordbook-mount");
+      if (!fallback) {
+        fallback = makeElement("div", "v3c-wordbook-mount");
+        fallback.id = "v3c-wordbook-mount";
+        section.appendChild(fallback);
+      }
+
+      return fallback;
+    }
+
+    function getRawBookmarkData(bookmark) {
+      if (typeof bookmark === "string") {
+        return getStoreRecord(bookmark) || { id: bookmark };
+      }
+
+      if (!bookmark || typeof bookmark !== "object") return {};
+
+      var id = getBookmarkId(bookmark);
+
+      var nested = bookmark.item ||
+        bookmark.data ||
+        bookmark.record ||
+        bookmark.content;
+
+      if (nested && typeof nested === "object") return nested;
+
+      var stored = getStoreRecord(id);
+      if (stored) return stored;
+
+      return bookmark;
+    }
+
+    function normalizeBookmark(bookmark, index) {
+      var id = getBookmarkId(bookmark) || "saved-item-" + index;
+      var base = null;
+
+      if (bookmark && typeof bookmark === "object") {
+        var linkedId = getBookmarkId(bookmark);
+        base = SearchIndex.getBaseRecords().filter(function (record) {
+          return record.id === linkedId ||
+            record.id === "vocab:" + linkedId ||
+            record.id === "letter:" + linkedId ||
+            record.id === "sentence:" + linkedId;
+        })[0] || null;
+      }
+
+      var raw = getRawBookmarkData(bookmark);
+      var fields = inferFields(raw);
+
+      var typeValue = firstValue(raw, [
+        "type", "category", "contentType", "kind"
+      ]);
+
+      var type = base
+        ? base.type
+        : classifyType(typeValue, "Vocabulary");
+
+      var hi = fields.hi || (base && base.hi) || "";
+      var bn = fields.bn || (base && base.bn) || "";
+      var roman = fields.roman || (base && base.roman) || "";
+      var english = fields.english || (base && base.english) || "";
+
+      var title = firstValue(raw, [
+        "title", "word", "name", "text", "label"
+      ]) || (base && base.title) || hi || bn || id;
+
+      var note = getBookmarkNote(bookmark);
+      var tags = tagsForBookmark(bookmark);
+
+      var record = createRecord({
+        id: id,
+        bookmarkId: id,
+        category: type,
+        type: type,
+        title: title,
+        hi: hi,
+        bn: bn,
+        roman: roman,
+        english: english,
+        note: note,
+        tags: tags,
+        snippet: note || english || fields.allText ||
+          (base && base.snippet) || "",
+        allText: [
+          fields.allText,
+          base && base.allText,
+          note,
+          tags.join(" ")
+        ].join(" "),
+        chapterId: firstValue(raw, ["chapterId", "chapter_id"]) ||
+          (base && base.chapterId) || "",
+        anchor: (base && base.anchor) || "",
+        raw: bookmark
+      });
+
+      record.sourceId = id;
+      record.baseRecord = base;
+      record.originalCategory = base ? base.category : type;
+
+      return record;
+    }
+
+    function getBookmarks() {
+      return getBookmarksList().map(normalizeBookmark);
+    }
+
+    function getWeakItems() {
+      var weak = safeCall(SRS.getWeakItems, SRS, [], []);
+      if (!weak) return [];
+
+      if (Array.isArray(weak)) return weak;
+
+      if (typeof weak === "object") {
+        if (Array.isArray(weak.items)) return weak.items;
+        if (Array.isArray(weak.weakItems)) return weak.weakItems;
+        return Object.keys(weak).map(function (key) {
+          var item = weak[key];
+
+          if (item && typeof item === "object") {
+            if (typeof item.id === "undefined") {
+              return Object.assign({ id: key }, item);
+            }
+            return item;
+          }
+
+          return { id: key };
+        });
+      }
+
+      return [];
+    }
+
+    function weakMatches(record, weakItems) {
+      var normalizedTitle = foldRoman(record.title || record.primary);
+
+      return weakItems.some(function (weak) {
+        var id = typeof weak === "string"
+          ? weak
+          : getBookmarkId(weak) ||
+            firstValue(weak, ["id", "itemId", "sourceId", "key"]);
+
+        if (id && (
+          id === record.id ||
+          id === record.bookmarkId ||
+          id === record.sourceId ||
+          id === "vocab:" + record.id ||
+          id === "letter:" + record.id
+        )) return true;
+
+        if (!weak || typeof weak !== "object") return false;
+
+        var weakTitle = firstValue(weak, [
+          "title", "word", "name", "text"
+        ]);
+
+        return !!weakTitle &&
+          foldRoman(weakTitle) === normalizedTitle;
+      });
+    }
+
+    function matchesType(record) {
+      if (state.type === "All") return true;
+
+      var type = classifyType(record.type || record.category, "Vocabulary");
+      return type === state.type;
+    }
+
+    function matchesTag(record) {
+      if (state.tag === "All") return true;
+      return record.tags.indexOf(state.tag) !== -1;
+    }
+
+    function matchesKeyword(record) {
+      if (!state.keyword) return true;
+
+      var query = foldRoman(state.keyword);
+      var content = foldRoman([
+        record.title,
+        record.hi,
+        record.bn,
+        record.roman,
+        record.english,
+        record.note,
+        record.tags.join(" "),
+        record.allText
+      ].join(" "));
+
+      return content.indexOf(query) !== -1;
+    }
+
+    function getFilteredBookmarks() {
+      var bookmarks = getBookmarks();
+      var weakItems = state.weakOnly ? getWeakItems() : [];
+
+      return bookmarks.filter(function (record) {
+        if (!matchesType(record)) return false;
+        if (!matchesTag(record)) return false;
+        if (!matchesKeyword(record)) return false;
+        if (state.notesOnly && !record.note) return false;
+        if (state.weakOnly && !weakMatches(record, weakItems)) return false;
+
+        return true;
+      });
+    }
+
+    function buildShell() {
+      rootNode.className = "v3c-wordbook-root";
+      rootNode.setAttribute("data-no-speech", "true");
+      rootNode.setAttribute("aria-label", t("title"));
+
+      rootNode.innerHTML = `
+        <div class="v3c-wb-header">
+          <div>
+            <h2 class="v3c-wb-title">${escapeHTML(t("title"))}</h2>
+            <p>${escapeHTML(t("subtitle"))}</p>
+          </div>
+          <span class="v3c-wb-count" data-v3c-count></span>
+        </div>
+
+        <div class="v3c-wb-filter-panel">
+          <div class="v3c-wb-filter-group">
+            <span class="v3c-wb-filter-label">${escapeHTML(t("filterByType"))}</span>
+            <div class="v3c-wb-type-filters" data-v3c-types></div>
+          </div>
+
+          <div class="v3c-wb-filter-group">
+            <span class="v3c-wb-filter-label">${escapeHTML(t("filterByTags"))}</span>
+            <div class="v3c-wb-tags" data-v3c-tags></div>
+          </div>
+
+          <div class="v3c-wb-filter-group">
+            <span class="v3c-wb-filter-label">${escapeHTML(t("smart"))}</span>
+            <div class="v3c-wb-smart-filters">
+              <label class="v3c-wb-switch">
+                <input type="checkbox" data-v3c-weak>
+                <span>${escapeHTML(t("weak"))}</span>
+              </label>
+              <label class="v3c-wb-switch">
+                <input type="checkbox" data-v3c-notes>
+                <span>${escapeHTML(t("notes"))}</span>
+              </label>
+            </div>
+          </div>
+
+          <input class="v3c-wb-search"
+                 type="search"
+                 autocomplete="off"
+                 data-v3c-keyword
+                 aria-label="${escapeHTML(t("search"))}">
+        </div>
+
+        <div class="v3c-wb-batch">
+          <button type="button"
+                  class="v3c-wb-button v3c-wb-button-primary"
+                  data-v3c-send-all>${escapeHTML(t("sendAll"))}</button>
+          <button type="button"
+                  class="v3c-wb-button"
+                  data-v3c-quick-review>${escapeHTML(t("quickReview"))}</button>
+        </div>
+
+        <div class="v3c-wb-drill" data-v3c-drill hidden></div>
+        <div class="v3c-wb-card-list" data-v3c-cards></div>
+        <div class="v3c-wb-toast" data-v3c-toast hidden></div>
+      `;
+
+      cardsNode = rootNode.querySelector("[data-v3c-cards]");
+      countNode = rootNode.querySelector("[data-v3c-count]");
+      drillNode = rootNode.querySelector("[data-v3c-drill]");
+      toastNode = rootNode.querySelector("[data-v3c-toast]");
+
+      bindEvents();
+      renderFilters();
+      renderCards();
+    }
+
+    function renderFilters() {
+      if (!rootNode) return;
+
+      var typesNode = rootNode.querySelector("[data-v3c-types]");
+      var tagsNode = rootNode.querySelector("[data-v3c-tags]");
+
+      if (typesNode) {
+        typesNode.textContent = "";
+
+        [
+          "All", "Letters", "Vocabulary", "Grammar",
+          "Sentences", "Flashcards", "Chapters"
+        ].forEach(function (type) {
+          var pill = makeElement("button", "v3c-pill", typeLabel(type));
+          pill.type = "button";
+          pill.setAttribute(
+            "aria-pressed",
+            state.type === type ? "true" : "false"
+          );
+          pill.setAttribute("data-v3c-type", type);
+          append(typesNode, pill);
+        });
+      }
+
+      if (tagsNode) {
+        tagsNode.textContent = "";
+
+        var allButton = makeElement(
+          "button",
+          "v3c-pill",
+          t("allTags")
+        );
+
+        allButton.type = "button";
+        allButton.setAttribute(
+          "aria-pressed",
+          state.tag === "All" ? "true" : "false"
+        );
+        allButton.setAttribute("data-v3c-tag-filter", "All");
+        append(tagsNode, allButton);
+
+        getAvailableTags().forEach(function (tag) {
+          var pill = makeElement("button", "v3c-pill", tag);
+          pill.type = "button";
+          pill.setAttribute(
+            "aria-pressed",
+            state.tag === tag ? "true" : "false"
+          );
+          pill.setAttribute("data-v3c-tag-filter", tag);
+          append(tagsNode, pill);
+        });
+
+        var add = makeElement(
+          "button",
+          "v3c-pill v3c-wb-add-tag",
+          t("newTag")
+        );
+
+        add.type = "button";
+        add.setAttribute("data-v3c-add-tag", "true");
+        append(tagsNode, add);
+      }
+
+      var weak = rootNode.querySelector("[data-v3c-weak]");
+      var notes = rootNode.querySelector("[data-v3c-notes]");
+      var keyword = rootNode.querySelector("[data-v3c-keyword]");
+
+      if (weak) weak.checked = state.weakOnly;
+      if (notes) notes.checked = state.notesOnly;
+      if (keyword && keyword.value !== state.keyword) {
+        keyword.value = state.keyword;
+      }
+    }
+
+    function makeSrsPayload(record) {
+      var target = getTargetLanguage();
+
+      return {
+        id: record.bookmarkId || record.id,
+        type: record.type || record.category || "Vocabulary",
+        category: record.category || record.type || "Vocabulary",
+        source: "wordbook",
+        direction: getDirection(),
+        title: record.title,
+        prompt: target === "bn"
+          ? (record.hi || record.english || record.title)
+          : (record.bn || record.english || record.title),
+        answer: target === "bn"
+          ? (record.bn || record.primary || record.title)
+          : (record.hi || record.primary || record.title),
+        hi: record.hi,
+        bn: record.bn,
+        roman: record.roman,
+        english: record.english,
+        note: record.note || ""
+      };
+    }
+
+    function registerForRevision(record) {
+      if (typeof SRS.registerItem !== "function") {
+        showToast("SRS revision service is unavailable.");
+        return false;
+      }
+
+      var payload = makeSrsPayload(record);
+      var result = safeCall(SRS.registerItem, SRS, [payload], null);
+
+      /* A false return is treated as an explicit rejection. */
+      if (result === false) {
+        showToast("This item could not be added to revision.");
+        return false;
+      }
+
+      return true;
+    }
+
+    function showToast(message) {
+      if (!toastNode) return;
+
+      toastNode.textContent = message;
+      toastNode.hidden = false;
+
+      if (toastTimer) window.clearTimeout(toastTimer);
+
+      toastTimer = window.setTimeout(function () {
+        if (toastNode) toastNode.hidden = true;
+      }, 2600);
+    }
+
+    function listenToBookmark(record) {
+      speakRecord(record);
+    }
+
+    function openSource(record) {
+      if (!record) return;
+
+      var category = record.originalCategory || record.category;
+      var base = record.baseRecord || record;
+
+      if (category === "Chapters" && record.chapterId) {
+        safeCall(V.ChaptersUI && V.ChaptersUI.openChapter,
+          V.ChaptersUI, [record.chapterId]);
+        return;
+      }
+
+      if (category === "Vocabulary" || category === "Vocab") {
+        safeCall(V.B && V.B.navigateTo, V.B, ["vocab"]);
+        return;
+      }
+
+      if (category === "Grammar") {
+        smoothScrollTo("#grammar");
+        return;
+      }
+
+      if (category === "Sentences") {
+        smoothScrollTo("#sentences");
+        return;
+      }
+
+      if (category === "Letters") {
+        smoothScrollTo(base.anchor === "consonants"
+          ? "#consonants"
+          : "#vowels");
+      }
+    }
+
+    function toggleCardTag(record, tag) {
+      var current = record.tags.slice();
+      var index = current.indexOf(tag);
+
+      if (index === -1) current.push(tag);
+      else current.splice(index, 1);
+
+      safeCall(
+        BOOKMARKS.setTags,
+        BOOKMARKS,
+        [record.bookmarkId || record.id, current]
+      );
+
+      renderCards();
+      renderFilters();
+      SearchIndex.rebuild();
+    }
+
+    function makeTagButtons(record) {
+      var wrap = makeElement("div", "v3c-wb-card-tags");
+
+      getAvailableTags().forEach(function (tag) {
+        var selected = record.tags.indexOf(tag) !== -1;
+        var button = makeElement("button", "v3c-pill", tag);
+
+        button.type = "button";
+        button.setAttribute("aria-pressed", selected ? "true" : "false");
+        button.setAttribute("data-v3c-card-tag", tag);
+        button.setAttribute("data-v3c-id", record.bookmarkId || record.id);
+
+        append(wrap, button);
+      });
+
+      return wrap;
+    }
+
+    function makeNoteEditor(record) {
+      var wrapper = makeElement("div", "v3c-wb-note-area");
+      var id = record.bookmarkId || record.id;
+
+      var toggle = makeElement(
+        "button",
+        "v3c-wb-note-toggle",
+        record.note ? t("note") : t("addNote")
+      );
+
+      toggle.type = "button";
+      toggle.setAttribute("data-v3c-note-toggle", id);
+
+      var editor = makeElement(
+        "div",
+        "v3c-wb-note-editor" +
+          (state.openNotes[id] ? " is-open" : "")
+      );
+
+      var textarea = makeElement("textarea", "v3c-wb-note");
+      textarea.value = record.note || "";
+      textarea.rows = 3;
+      textarea.setAttribute("data-v3c-note", id);
+      textarea.setAttribute("aria-label", t("note"));
+
+      var status = makeElement("span", "v3c-wb-note-status");
+      status.setAttribute("data-v3c-note-status", id);
+
+      append(editor, textarea);
+      append(editor, status);
+      append(wrapper, toggle);
+      append(wrapper, editor);
+
+      return wrapper;
+    }
+
+    function makeCard(record) {
+      var card = makeElement("article", "v3c-wb-card");
+      var id = record.bookmarkId || record.id;
+      var target = getTargetLanguage();
+
+      var targetText = target === "bn"
+        ? (record.bn || record.hi || record.title)
+        : (record.hi || record.bn || record.title);
+
+      var counterpart = target === "bn" ? record.hi : record.bn;
+
+      var top = makeElement("div", "v3c-wb-card-top");
+      var main = makeElement("div", "");
+
+      var heading = makeElement(
+        "h3",
+        "v3c-wb-card-title",
+        targetText
+      );
+
+      var counter = makeElement(
+        "p",
+        "v3c-wb-card-counterpart",
+        counterpart || record.english
+      );
+
+      var pronunciation = makeElement(
+        "p",
+        "v3c-wb-card-pronunciation",
+        record.roman ? "● " + record.roman : ""
+      );
+
+      var meaning = makeElement(
+        "div",
+        "v3c-wb-card-meaning",
+        record.english || ""
+      );
+
+      append(main, heading);
+      if (counter.textContent) append(main, counter);
+      if (pronunciation.textContent) append(main, pronunciation);
+      if (meaning.textContent) append(main, meaning);
+      append(top, main);
+
+      var weak = weakMatches(record, getWeakItems());
+      if (weak) {
+        var weakBadge = makeElement("span", "v3c-category-badge", t("weak"));
+        append(top, weakBadge);
+      }
+
+      append(card, top);
+      append(card, makeTagButtons(record));
+      append(card, makeNoteEditor(record));
+
+      var actions = makeElement("div", "v3c-wb-card-actions");
+
+      var listen = makeElement("button", "v3c-wb-button", t("listen"));
+      listen.type = "button";
+      listen.setAttribute("data-v3c-listen", id);
+
+      var revision = makeElement(
+        "button",
+        "v3c-wb-button v3c-wb-button-primary",
+        t("revision")
+      );
+      revision.type = "button";
+      revision.setAttribute("data-v3c-revision", id);
+
+      var jump = makeElement("button", "v3c-wb-button", t("jump"));
+      jump.type = "button";
+      jump.setAttribute("data-v3c-jump", id);
+
+      var remove = makeElement(
+        "button",
+        "v3c-wb-button v3c-wb-button-danger",
+        t("remove")
+      );
+      remove.type = "button";
+      remove.setAttribute("data-v3c-remove", id);
+
+      append(actions, listen);
+      append(actions, revision);
+      append(actions, jump);
+      append(actions, remove);
+      append(card, actions);
+
+      card.setAttribute("data-v3c-card-id", id);
+
+      return card;
+    }
+
+    function renderCards() {
+      if (!cardsNode) return;
+
+      cardsNode.textContent = "";
+
+      var allBookmarks = getBookmarks();
+      var filtered = getFilteredBookmarks();
+
+      if (countNode) {
+        countNode.textContent = filtered.length + " / " +
+          allBookmarks.length + " " + t("count");
+      }
+
+      if (!allBookmarks.length) {
+        var empty = makeElement("div", "v3c-wb-empty");
+
+        var heading = makeElement("strong", "", t("emptyTitle"));
+        var description = makeElement("p", "", t("emptyText"));
+
+        var searchButton = makeElement(
+          "button",
+          "v3c-wb-button v3c-wb-button-primary",
+          t("globalSearch")
+        );
+
+        searchButton.type = "button";
+        searchButton.setAttribute("data-v3c-global-search", "true");
+
+        append(empty, heading);
+        append(empty, description);
+        append(empty, searchButton);
+        append(cardsNode, empty);
+
+        if (rootNode) {
+          var batch = rootNode.querySelector(".v3c-wb-batch");
+          if (batch) batch.hidden = true;
+        }
+        return;
+      }
+
+      var batchNode = rootNode.querySelector(".v3c-wb-batch");
+      if (batchNode) batchNode.hidden = false;
+
+      if (!filtered.length) {
+        var noMatches = makeElement("div", "v3c-wb-empty");
+        append(noMatches, makeElement("strong", "", t("noMatches")));
+        append(noMatches, makeElement("p", "", t("noMatchesDetail")));
+        append(cardsNode, noMatches);
+        return;
+      }
+
+      filtered.forEach(function (record) {
+        append(cardsNode, makeCard(record));
+      });
+    }
+
+    function renderDrill() {
+      if (!drillNode) return;
+
+      drillNode.textContent = "";
+      drillNode.hidden = !state.drillActive;
+
+      if (!state.drillActive) return;
+
+      if (!state.drillItems.length ||
+          state.drillIndex >= state.drillItems.length) {
+        var completed = makeElement("div", "");
+        append(completed, makeElement("h3", "", t("finished")));
+        append(completed, makeElement("p", "", t("finishedDetail")));
+
+        var done = makeElement("button", "v3c-wb-button", t("cancel"));
+        done.type = "button";
+        done.setAttribute("data-v3c-drill-end", "true");
+
+        append(completed, done);
+        append(drillNode, completed);
+        return;
+      }
+
+      var record = state.drillItems[state.drillIndex];
+      var target = getTargetLanguage();
+
+      var question = target === "bn"
+        ? (record.hi || record.english || record.title)
+        : (record.bn || record.english || record.title);
+
+      var answer = target === "bn"
+        ? (record.bn || record.title)
+        : (record.hi || record.title);
+
+      var top = makeElement("div", "v3c-wb-drill-top");
+      append(top, makeElement("strong", "", t("drillTitle")));
+      append(top, makeElement(
+        "span",
+        "",
+        t("card") + " " + (state.drillIndex + 1) +
+          " / " + state.drillItems.length
+      ));
+
+      var prompt = makeElement(
+        "div",
+        "v3c-wb-drill-question",
+        question
+      );
+
+      var answerNode = makeElement(
+        "div",
+        "v3c-wb-drill-answer"
+      );
+
+      if (state.drillRevealed) {
+        answerNode.textContent = [
+          answer,
+          record.roman,
+          record.english
+        ].filter(Boolean).join(" · ");
+      } else {
+        answerNode.textContent = "••••••••";
+      }
+
+      var actions = makeElement("div", "v3c-wb-drill-actions");
+
+      if (!state.drillRevealed) {
+        var reveal = makeElement(
+          "button",
+          "v3c-wb-button v3c-wb-button-primary",
+          t("reveal")
+        );
+
+        reveal.type = "button";
+        reveal.setAttribute("data-v3c-drill-reveal", "true");
+        append(actions, reveal);
+      } else {
+        var knew = makeElement(
+          "button",
+          "v3c-wb-button v3c-wb-button-primary",
+          t("knew")
+        );
+
+        knew.type = "button";
+        knew.setAttribute("data-v3c-drill-outcome", "correct");
+
+        var missed = makeElement(
+          "button",
+          "v3c-wb-button",
+          t("missed")
+        );
+
+        missed.type = "button";
+        missed.setAttribute("data-v3c-drill-outcome", "incorrect");
+
+        append(actions, knew);
+        append(actions, missed);
+      }
+
+      var cancel = makeElement(
+        "button",
+        "v3c-wb-button",
+        t("cancel")
+      );
+
+      cancel.type = "button";
+      cancel.setAttribute("data-v3c-drill-end", "true");
+
+      append(actions, cancel);
+      append(drillNode, top);
+      append(drillNode, prompt);
+      append(drillNode, answerNode);
+      append(drillNode, actions);
+    }
+
+    function startQuickReview() {
+      var filtered = getFilteredBookmarks();
+
+      if (!filtered.length) {
+        showToast(t("noDrill"));
+        return;
+      }
+
+      state.drillItems = filtered.slice();
+      state.drillIndex = 0;
+      state.drillRevealed = false;
+      state.drillActive = true;
+
+      renderDrill();
+
+      try {
+        drillNode.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "nearest"
+        });
+      } catch (err) {}
+    }
+
+    function finishDrill(correct) {
+      var record = state.drillItems[state.drillIndex];
+      if (!record) return;
+
+      /*
+        Record the outcome immediately against the item's stable ID.
+        The SRS interface owns scheduling, weakness calculations and
+        persistence; this module only reports the learner's outcome.
+      */
+      safeCall(SRS.recordOutcome, SRS, [
+        record.bookmarkId || record.id,
+        correct,
+        {
+          source: "wordbook-flash-drill",
+          direction: getDirection()
+        }
+      ]);
+
+      state.drillIndex++;
+      state.drillRevealed = false;
+
+      renderDrill();
+      renderCards();
+      showToast(t("reviewSaved"));
+    }
+
+    function sendAllFiltered() {
+      var filtered = getFilteredBookmarks();
+
+      if (!filtered.length) {
+        showToast(t("nothingToSend"));
+        return;
+      }
+
+      var count = 0;
+      filtered.forEach(function (record) {
+        if (registerForRevision(record)) count++;
+      });
+
+      SearchIndex.rebuild();
+      showToast(count + " " + t("sent"));
+    }
+
+    function addNewTag() {
+      var value = window.prompt(t("tagPrompt"), "");
+      value = clean(value);
+
+      if (!value) return;
+
+      safeCall(BOOKMARKS.addCustomTag, BOOKMARKS, [value]);
+      state.tag = value;
+
+      renderFilters();
+      renderCards();
+      SearchIndex.rebuild();
+      showToast(t("tagAdded") + ": " + value);
+    }
+
+    function findVisibleRecord(id) {
+      return getBookmarks().filter(function (record) {
+        return record.bookmarkId === id || record.id === id;
+      })[0] || null;
+    }
+
+    function handleClick(event) {
+      var target = event.target;
+      if (!target || !target.closest) return;
+
+      var typeButton = target.closest("[data-v3c-type]");
+      if (typeButton) {
+        state.type = typeButton.getAttribute("data-v3c-type");
+        renderFilters();
+        renderCards();
+        return;
+      }
+
+      var tagFilter = target.closest("[data-v3c-tag-filter]");
+      if (tagFilter) {
+        state.tag = tagFilter.getAttribute("data-v3c-tag-filter");
+        renderFilters();
+        renderCards();
+        return;
+      }
+
+      if (target.closest("[data-v3c-add-tag]")) {
+        addNewTag();
+        return;
+      }
+
+      if (target.closest("[data-v3c-send-all]")) {
+        sendAllFiltered();
+        return;
+      }
+
+      if (target.closest("[data-v3c-quick-review]")) {
+        startQuickReview();
+        return;
+      }
+
+      if (target.closest("[data-v3c-global-search]")) {
+        SearchModal.open();
+        return;
+      }
+
+      var noteToggle = target.closest("[data-v3c-note-toggle]");
+      if (noteToggle) {
+        var noteId = noteToggle.getAttribute("data-v3c-note-toggle");
+        state.openNotes[noteId] = !state.openNotes[noteId];
+
+        var card = noteToggle.closest(".v3c-wb-card");
+        var editor = card && card.querySelector(".v3c-wb-note-editor");
+
+        if (editor) {
+          editor.classList.toggle("is-open", !!state.openNotes[noteId]);
+        }
+        return;
+      }
+
+      var cardTag = target.closest("[data-v3c-card-tag]");
+      if (cardTag) {
+        var id = cardTag.getAttribute("data-v3c-id");
+        var tag = cardTag.getAttribute("data-v3c-card-tag");
+        var record = findVisibleRecord(id);
+
+        if (record) toggleCardTag(record, tag);
+        return;
+      }
+
+      var listen = target.closest("[data-v3c-listen]");
+      if (listen) {
+        var listenRecord = findVisibleRecord(
+          listen.getAttribute("data-v3c-listen")
+        );
+        if (listenRecord) listenToBookmark(listenRecord);
+        return;
+      }
+
+      var revision = target.closest("[data-v3c-revision]");
+      if (revision) {
+        var revisionRecord = findVisibleRecord(
+          revision.getAttribute("data-v3c-revision")
+        );
+        if (revisionRecord && registerForRevision(revisionRecord)) {
+          showToast("1 " + t("sent"));
+        }
+        return;
+      }
+
+      var jump = target.closest("[data-v3c-jump]");
+      if (jump) {
+        openSource(findVisibleRecord(
+          jump.getAttribute("data-v3c-jump")
+        ));
+        return;
+      }
+
+      var remove = target.closest("[data-v3c-remove]");
+      if (remove) {
+        var removeId = remove.getAttribute("data-v3c-remove");
+
+        safeCall(BOOKMARKS.remove, BOOKMARKS, [removeId]);
+
+        SearchIndex.rebuild();
+        renderFilters();
+        renderCards();
+        showToast(t("remove"));
+        return;
+      }
+
+      if (target.closest("[data-v3c-drill-reveal]")) {
+        state.drillRevealed = true;
+        renderDrill();
+        return;
+      }
+
+      var outcome = target.closest("[data-v3c-drill-outcome]");
+      if (outcome) {
+        finishDrill(
+          outcome.getAttribute("data-v3c-drill-outcome") === "correct"
+        );
+        return;
+      }
+
+      if (target.closest("[data-v3c-drill-end]")) {
+        state.drillActive = false;
+        state.drillItems = [];
+        renderDrill();
+      }
+    }
+
+    function handleInput(event) {
+      var target = event.target;
+      if (!target) return;
+
+      if (target.matches("[data-v3c-keyword]")) {
+        state.keyword = target.value || "";
+        renderCards();
+        return;
+      }
+
+      if (target.matches("[data-v3c-weak]")) {
+        state.weakOnly = !!target.checked;
+        renderCards();
+        return;
+      }
+
+      if (target.matches("[data-v3c-notes]")) {
+        state.notesOnly = !!target.checked;
+        renderCards();
+        return;
+      }
+
+      if (target.matches("[data-v3c-note]")) {
+        var id = target.getAttribute("data-v3c-note");
+        var note = target.value || "";
+
+        /*
+          Notes are persisted as the user types. There is no delayed
+          network operation or debounce requirement in this offline
+          module. The C1 bookmark store owns persistence.
+        */
+        safeCall(BOOKMARKS.setNote, BOOKMARKS, [id, note]);
+
+        var card = target.closest(".v3c-wb-card");
+        var status = card && card.querySelector(
+          '[data-v3c-note-status="' + id.replace(/"/g, '\\"') + '"]'
+        );
+
+        if (status) status.textContent = t("saved");
+
+        SearchIndex.rebuild();
+      }
+    }
+
+    function bindEvents() {
+      rootNode.addEventListener("click", handleClick);
+      rootNode.addEventListener("input", handleInput);
+      rootNode.addEventListener("change", handleInput);
+    }
+
+    function mount(container) {
+      var host = resolveHost(container);
+      if (!host) return null;
+
+      if (host.classList.contains("v3c-wordbook-root")) {
+        rootNode = host;
+      } else {
+        var existing = host.querySelector(".v3c-wordbook-root");
+
+        if (existing) {
+          rootNode = existing;
+        } else {
+          rootNode = makeElement("section", "v3c-wordbook-root");
+          host.appendChild(rootNode);
+        }
+      }
+
+      rootNode.setAttribute("data-no-speech", "true");
+
+      if (!mounted || !rootNode.hasAttribute("data-v3c-initialized")) {
+        rootNode.setAttribute("data-v3c-initialized", "true");
+        mounted = true;
+        buildShell();
+      } else {
+        refresh();
+      }
+
+      return rootNode;
+    }
+
+    function refresh() {
+      if (!rootNode) {
+        return mount();
+      }
+
+      if (!rootNode.isConnected) {
+        rootNode = null;
+        mounted = false;
+        return mount();
+      }
+
+      renderFilters();
+      renderCards();
+      if (state.drillActive) renderDrill();
+
+      return rootNode;
+    }
+
+    return {
+      mount: mount,
+      refresh: refresh
+    };
+  })();
+
+  C.WordbookUI = WordbookUI;
+
+  /* ================================================================
+     INTEGRATION & INITIALIZATION
+     ================================================================ */
+
+  /*
+    Direction changes affect which script is emphasized in result
+    rows and Wordbook cards. Rebuild the index and refresh the cards
+    when the shared bridge announces a state change.
+  */
+
+  var observedDirection = getDirection();
+
+  if (typeof BRIDGE.onStateChange === "function") {
+    safeCall(BRIDGE.onStateChange, BRIDGE, [function () {
+      var nextDirection = getDirection();
+
+      if (nextDirection !== observedDirection) {
+        observedDirection = nextDirection;
+        SearchIndex.rebuild();
+      }
+
+      WordbookUI.refresh();
+    }]);
+  }
+
+  /*
+    Mount automatically when the studio exists. The public mount()
+    method remains available for hosts that create the Wordbook tab
+    after this script has loaded.
+  */
+
+  function autoMountWordbook() {
+    if (DOC.getElementById("v2b-studio-section")) {
+      WordbookUI.mount();
+    }
+  }
+
+  if (DOC.readyState === "loading") {
+    DOC.addEventListener("DOMContentLoaded", autoMountWordbook);
+  } else {
+    autoMountWordbook();
+  }
+
+  /*
+    Public API:
+
+      VarnamalaV2.C.SearchIndex
+      VarnamalaV2.C.SearchModal
+      VarnamalaV2.C.WordbookUI
+
+    SearchModal:
+      open()
+      close()
+      rebuildIndex()
+
+    WordbookUI:
+      mount(optionalContainer)
+      refresh()
+  */
+
+})();
+</script>
