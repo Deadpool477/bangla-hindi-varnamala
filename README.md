@@ -76,4 +76,4 @@ python build/compile_option_c.py
 
 ## 📄 License
 
-Released under the [MIT License](LICENSE).
+Free for personal and non-commercial use. Modifications and commercial use require prior written permission. See the [LICENSE](./LICENSE) file for full terms.
